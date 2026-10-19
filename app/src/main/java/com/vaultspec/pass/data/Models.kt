@@ -2,12 +2,7 @@ package com.vaultspec.pass.data
 
 import com.vaultspec.pass.crypto.VSP
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import java.net.URI
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -60,55 +55,6 @@ data class RemoteItem(
 data class SyncResult(val revision: Long, val full: Boolean, val vaults: List<RemoteVault>, val items: List<RemoteItem>)
 
 // ─── Decrypted model ─────────────────────────────────────────────────────────
-
-/** The decrypted contents of an item (protocol §6). Fields this version doesn't know are kept. */
-data class ItemPayload(val fields: JsonObject) {
-    enum class Kind { LOGIN, NOTE }
-
-    private fun text(key: String) = fields[key]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() } ?: ""
-
-    val kind: Kind get() = if (text("type") == "login") Kind.LOGIN else Kind.NOTE
-    val title get() = text("title")
-    val username get() = text("username")
-    val password get() = text("password")
-    val notes get() = text("notes")
-    val totp get() = text("totp")
-    val favorite get() = fields["favorite"]?.let { runCatching { it.jsonPrimitive.booleanOrNull }.getOrNull() } ?: false
-    val urls: List<String>
-        get() = (fields["urls"] as? JsonArray)?.mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() } ?: emptyList()
-
-    val displayTitle: String
-        get() = title.ifBlank { urls.firstOrNull()?.let { host(it) } ?: "Untitled" }
-
-    val subtitle: String
-        get() = when (kind) {
-            Kind.LOGIN -> username.ifBlank { urls.firstOrNull()?.let { host(it) } ?: "" }
-            Kind.NOTE -> notes.take(60).replace('\n', ' ')
-        }
-
-    /** A copy with these fields changed; blank optional fields are removed. */
-    fun with(title: String, username: String, password: String, urls: List<String>, totp: String, notes: String,
-             favorite: Boolean): ItemPayload {
-        val map = fields.toMutableMap()
-        fun put(key: String, value: String) { if (value.isBlank() && key != "title") map.remove(key) else map[key] = JsonPrimitive(value) }
-        put("title", title); put("username", username); put("password", password); put("totp", totp); put("notes", notes)
-        map["favorite"] = JsonPrimitive(favorite)
-        val clean = urls.map { it.trim() }.filter { it.isNotEmpty() }
-        if (clean.isEmpty()) map.remove("urls") else map["urls"] = JsonArray(clean.map(::JsonPrimitive))
-        return ItemPayload(JsonObject(map))
-    }
-
-    companion object {
-        fun new(kind: Kind) = ItemPayload(JsonObject(mapOf(
-            "type" to JsonPrimitive(if (kind == Kind.LOGIN) "login" else "note"),
-            "title" to JsonPrimitive(""), "favorite" to JsonPrimitive(false),
-        )))
-
-        fun host(url: String): String? = runCatching {
-            URI(if ("://" in url) url else "https://$url").host?.removePrefix("www.")
-        }.getOrNull()
-    }
-}
 
 data class Item(val id: String, val vaultId: String, val version: Int, val payload: ItemPayload)
 

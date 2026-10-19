@@ -1,0 +1,438 @@
+package com.vaultspec.pass.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.vaultspec.pass.data.CustomField
+import com.vaultspec.pass.data.FieldKind
+import com.vaultspec.pass.data.FieldSpec
+import com.vaultspec.pass.data.Item
+import com.vaultspec.pass.data.ItemPayload
+import com.vaultspec.pass.data.ItemType
+import com.vaultspec.pass.data.OneTimeCode
+import com.vaultspec.pass.data.PassStore
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.time.Instant
+import java.time.LocalDate
+import java.time.Month
+import java.time.YearMonth
+import java.time.ZoneOffset
+import java.time.format.TextStyle
+import java.util.Locale
+import java.util.UUID
+
+private fun keyboardFor(kind: FieldKind, key: String = "") = when {
+    key in setOf("number", "port") || kind == FieldKind.NUMBER -> KeyboardType.Number
+    key in setOf("cvv", "pin") -> KeyboardType.NumberPassword
+    kind == FieldKind.EMAIL -> KeyboardType.Email
+    kind == FieldKind.PHONE -> KeyboardType.Phone
+    kind == FieldKind.URL -> KeyboardType.Uri
+    else -> KeyboardType.Text
+}
+
+/** Which secrets get a "generate" button: things people choose, not numbers they're given. */
+private fun generatable(spec: FieldSpec) = spec.kind == FieldKind.CONCEALED && spec.key !in setOf("number", "cvv", "pin", "account_number")
+
+private val placeholders = mapOf(
+    "username" to "name@example.com", "totp" to "Setup key or otpauth:// link", "expiry" to "08/29", "key_type" to "Bearer, OAuth, Access Key…",
+    "hostname" to "api.example.com", "db_type" to "PostgreSQL", "port" to "5432", "security" to "WPA3", "url" to "https://server.example.com",
+    "public_key" to "ssh-ed25519 AAAA…", "expires" to "YYYY-MM-DD", "birthday" to "YYYY-MM-DD", "issued" to "YYYY-MM-DD",
+    "network" to "Ethereum", "address" to "0x…", "recovery_phrase" to "12 or 24 words", "imap_server" to "imap.example.com",
+    "smtp_server" to "smtp.example.com", "email" to "name@example.com",
+)
+
+private fun customPlaceholder(kind: FieldKind) = when (kind) {
+    FieldKind.TOTP -> "Setup key or otpauth:// link"
+    FieldKind.DATE -> "YYYY-MM-DD"
+    FieldKind.MONTH_YEAR -> "YYYY-MM"
+    FieldKind.URL -> "https://"
+    else -> "Value"
+}
+
+/** Where a generated password or picked date goes: a built-in field key, or a custom field id. */
+private sealed interface Target {
+    data class BuiltIn(val key: String) : Target
+    data class Custom(val id: String) : Target
+}
+
+/** A section while editing: an id that survives renames, and the name shown above its card. */
+private data class SectionDraft(val id: String, val name: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?) -> Unit) {
+    val base = item?.payload ?: ItemPayload.new(type)
+    val vaults by store.vaults.collectAsState()
+    var title by remember { mutableStateOf(base.title) }
+    val values = remember { mutableStateMapOf<String, String>().apply { type.fields.forEach { put(it.key, base.text(it.key)) } } }
+    val urls = remember { (base.urls.ifEmpty { if (type == ItemType.LOGIN) listOf("") else emptyList() }).toMutableStateList() }
+    // Fields from other apps may lack an id; give them one so they can be edited individually
+    val custom = remember {
+        base.customFields.map { if (it.id.isBlank()) CustomField(JsonObject(it.raw + ("id" to JsonPrimitive(UUID.randomUUID().toString())))) else it }
+            .toMutableStateList()
+    }
+    val sections = remember {
+        custom.map { it.section }.filter { it.isNotEmpty() }.distinct().map { SectionDraft(UUID.randomUUID().toString(), it) }.toMutableStateList()
+    }
+    val fieldSection = remember {
+        mutableStateMapOf<String, String>().apply {
+            custom.forEach { field -> put(field.id, sections.firstOrNull { it.name == field.section }?.id ?: "") }
+        }
+    }
+    var notes by remember { mutableStateOf(base.notes) }
+    var favorite by remember { mutableStateOf(base.favorite) }
+    var vaultId by remember { mutableStateOf(item?.vaultId ?: vaults.firstOrNull { it.canEdit }?.id ?: "") }
+    var generateFor by remember { mutableStateOf<Target?>(null) }
+    var pickDateFor by remember { mutableStateOf<Target?>(null) }
+    var pickMonthFor by remember { mutableStateOf<Target?>(null) }
+    var addFieldTo by remember { mutableStateOf<String?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val newFieldIds = remember { mutableStateListOf<String>() }
+    val newSectionIds = remember { mutableStateListOf<String>() }
+    val scope = rememberCoroutineScope()
+    val titleFocus = remember { FocusRequester() }
+    val scroll = rememberScrollState()
+    val colors = Palette
+    BackHandler { onDone(null) }
+    LaunchedEffect(Unit) { if (item == null) runCatching { titleFocus.requestFocus() } }
+
+    fun set(target: Target, value: String) = when (target) {
+        is Target.BuiltIn -> values[target.key] = value
+        is Target.Custom -> custom.indexOfFirst { it.id == target.id }.takeIf { it >= 0 }?.let { custom[it] = custom[it].with(value = value) }
+    }
+
+    fun current(target: Target) = when (target) {
+        is Target.BuiltIn -> values[target.key].orEmpty()
+        is Target.Custom -> custom.firstOrNull { it.id == target.id }?.value.orEmpty()
+    }
+
+    generateFor?.let { target ->
+        GeneratorScreen(onClose = { generateFor = null }, onUse = { set(target, it); generateFor = null })
+        return
+    }
+
+    /** Custom fields with their section names applied, unsectioned first, then section by section. */
+    fun finalFields(): List<CustomField> {
+        val order = listOf("") + sections.map { it.id }
+        val names = sections.associate { it.id to it.name.trim() }
+        return custom.sortedBy { order.indexOf(fieldSection[it.id] ?: "").coerceAtLeast(0) }
+            .map { it.with(section = names[fieldSection[it.id]].orEmpty()) }
+    }
+
+    val canSave = !working && (title.isNotBlank() || urls.any { it.isNotBlank() })
+    val save = {
+        working = true; error = null
+        scope.launch {
+            runCatching { store.save(base.edited(title, values.toMap(), urls.toList(), notes, favorite, finalFields()), item, vaultId) }
+                .onSuccess { onDone(it) }.onFailure { error = it.message }
+            working = false
+        }
+    }
+
+    @Composable
+    fun CustomFieldRows(sectionId: String) {
+        val fields = custom.filter { (fieldSection[it.id] ?: "") == sectionId }
+        fields.forEachIndexed { n, field -> key(field.id) {
+            if (n > 0) RowDivider()
+            val labelFocus = remember(field.id) { FocusRequester() }
+            val update = { changed: CustomField -> custom.indexOfFirst { it.id == field.id }.takeIf { it >= 0 }?.let { custom[it] = changed } }
+            FormRow(field.label, field.value, { update(field.with(value = it)) }, placeholder = customPlaceholder(field.kind),
+                    secret = field.kind.secret, multiline = field.kind == FieldKind.MULTILINE,
+                    monospace = field.kind == FieldKind.TOTP, keyboard = keyboardFor(field.kind),
+                    labelEditor = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(field.kind.icon, null, tint = colors.faint, modifier = Modifier.size(13.dp))
+                            BasicTextField(field.label, { update(field.with(label = it)) }, singleLine = true, cursorBrush = SolidColor(Accent),
+                                           textStyle = MaterialTheme.typography.labelMedium.copy(color = colors.muted),
+                                           modifier = Modifier.weight(1f).focusRequester(labelFocus))
+                        }
+                    }) {
+                if (field.kind == FieldKind.CONCEALED) RoundAction(Icons.Rounded.Casino, "Generate", { generateFor = Target.Custom(field.id) })
+                if (field.kind == FieldKind.DATE) RoundAction(Icons.Rounded.Event, "Pick a date", { pickDateFor = Target.Custom(field.id) })
+                if (field.kind == FieldKind.MONTH_YEAR) RoundAction(Icons.Rounded.CalendarMonth, "Pick a month", { pickMonthFor = Target.Custom(field.id) })
+                RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove field", {
+                    custom.removeAll { it.id == field.id }; fieldSection.remove(field.id)
+                })
+            }
+            if (field.kind == FieldKind.TOTP && field.value.isNotBlank() && OneTimeCode.parse(field.value) == null) {
+                Box(Modifier.padding(start = 14.dp, bottom = 10.dp)) { ErrorText("That isn't a valid setup key.") }
+            }
+            LaunchedEffect(field.id) { if (field.id in newFieldIds) { runCatching { labelFocus.requestFocus() }; newFieldIds.remove(field.id) } }
+        } }
+        if (fields.isNotEmpty()) RowDivider(inset = 0.dp)
+        AddRow("Add Field") { addFieldTo = sectionId }
+    }
+
+    Column(Modifier.fillMaxSize().spotlight().safeDrawingPadding().imePadding()) {
+        TopBar(if (item == null) "New ${type.label}" else "Edit ${type.label}", centered = true, divider = scroll.value > 0,
+               navigation = { RoundAction(Icons.Rounded.Close, "Cancel", { onDone(null) }, bordered = true) }) {
+            CompactButton(if (working) "Saving…" else "Save", { save() }, primary = true, enabled = canSave)
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Space.lg), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(top = Space.sm, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(Space.xl)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+                    if (type == ItemType.LOGIN && title.isNotBlank()) Monogram(title, 72.dp) else TypeTile(type, 72.dp)
+                    Box(Modifier.fillMaxWidth()) {
+                        if (title.isEmpty()) Text(if (type == ItemType.LOGIN) "Title (e.g. GitHub)" else "Title",
+                                                  style = MaterialTheme.typography.displaySmall, color = colors.faint)
+                        BasicTextField(title, { title = it }, singleLine = true, cursorBrush = SolidColor(Accent),
+                                       textStyle = MaterialTheme.typography.displaySmall.copy(color = colors.text),
+                                       modifier = Modifier.fillMaxWidth().focusRequester(titleFocus))
+                    }
+                }
+
+                if (type.fields.isNotEmpty()) {
+                    RowGroup(title = "Details") {
+                        type.fields.forEachIndexed { i, spec ->
+                            if (i > 0) RowDivider()
+                            val value = values[spec.key].orEmpty()
+                            FormRow(spec.label, value, { values[spec.key] = it }, placeholder = placeholders[spec.key].orEmpty(),
+                                    secret = spec.kind.secret, multiline = spec.kind == FieldKind.MULTILINE || spec.kind == FieldKind.CONCEALED_MULTILINE,
+                                    monospace = spec.kind == FieldKind.TOTP || spec.kind == FieldKind.CONCEALED_MULTILINE || spec.key == "public_key",
+                                    keyboard = keyboardFor(spec.kind, spec.key)) {
+                                if (generatable(spec)) RoundAction(Icons.Rounded.Casino, "Generate ${spec.label}", { generateFor = Target.BuiltIn(spec.key) })
+                                if (spec.kind == FieldKind.DATE) RoundAction(Icons.Rounded.Event, "Pick a date", { pickDateFor = Target.BuiltIn(spec.key) })
+                            }
+                            if (spec.key == "password" && value.isNotEmpty()) StrengthMeter(value, Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.md))
+                            if (spec.kind == FieldKind.TOTP && value.isNotBlank() && OneTimeCode.parse(value) == null) {
+                                Box(Modifier.padding(start = 14.dp, bottom = 10.dp)) { ErrorText("That isn't a valid setup key.") }
+                            }
+                        }
+                    }
+                }
+
+                if (type == ItemType.LOGIN) {
+                    RowGroup(title = "Websites") {
+                        urls.forEachIndexed { i, url ->
+                            if (i > 0) RowDivider()
+                            FormRow("Website", url, { urls[i] = it }, placeholder = "https://example.com", keyboard = KeyboardType.Uri) {
+                                if (urls.size > 1 || url.isNotEmpty()) RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove website",
+                                                                                 { if (urls.size > 1) urls.removeAt(i) else urls[0] = "" })
+                            }
+                        }
+                        RowDivider(inset = 0.dp)
+                        AddRow("Add Website") { urls.add("") }
+                    }
+                }
+
+                RowGroup(title = "Other Fields") { CustomFieldRows("") }
+
+                sections.forEach { section -> key(section.id) {
+                    val nameFocus = remember(section.id) { FocusRequester() }
+                    Column {
+                        Row(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                if (section.name.isEmpty()) Text("Section name", style = MaterialTheme.typography.titleSmall, color = colors.faint)
+                                BasicTextField(section.name, { name ->
+                                    sections.indexOfFirst { it.id == section.id }.takeIf { it >= 0 }?.let { sections[it] = section.copy(name = name) }
+                                }, singleLine = true, cursorBrush = SolidColor(Accent),
+                                               textStyle = MaterialTheme.typography.titleSmall.copy(color = colors.text),
+                                               modifier = Modifier.fillMaxWidth().focusRequester(nameFocus))
+                            }
+                            RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove section", {
+                                fieldSection.keys.toList().forEach { id -> if (fieldSection[id] == section.id) fieldSection[id] = "" }
+                                sections.removeAll { it.id == section.id }
+                            })
+                        }
+                        Column(Modifier.fillMaxWidth().card()) { CustomFieldRows(section.id) }
+                    }
+                    LaunchedEffect(section.id) { if (section.id in newSectionIds) { runCatching { nameFocus.requestFocus() }; newSectionIds.remove(section.id) } }
+                } }
+
+                Column(Modifier.fillMaxWidth().card()) {
+                    AddRow("Add Section", icon = Icons.Rounded.ViewAgenda) {
+                        val draft = SectionDraft(UUID.randomUUID().toString(), "")
+                        newSectionIds.add(draft.id); sections.add(draft)
+                    }
+                }
+
+                RowGroup(title = "Notes") {
+                    FormRow("Notes", notes, { notes = it }, placeholder = if (type == ItemType.NOTE) "Write anything. It's encrypted." else "Add a note",
+                            multiline = true)
+                }
+
+                RowGroup(title = "Options") {
+                    Toggle("Favorite", favorite, icon = Icons.Rounded.Star) { favorite = it }
+                    if (item == null && vaults.count { it.canEdit } > 1) {
+                        RowDivider()
+                        Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+                            Text("Save in", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                                items(vaults.filter { it.canEdit }) { v ->
+                                    val on = v.id == vaultId
+                                    Text(v.name, style = MaterialTheme.typography.titleSmall, color = if (on) colors.onAccent else colors.text,
+                                         modifier = Modifier.clip(Pill).background(if (on) colors.accent else colors.raised)
+                                             .clickable { vaultId = v.id }.padding(horizontal = Space.lg, vertical = 10.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ErrorText(error)
+                if (item != null) {
+                    Row(Modifier.fillMaxWidth().cardShape(RoundedCornerShape(Radius.medium)).clickable { confirmDelete = true }.padding(Space.lg),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconDisc(Icons.Outlined.Delete, tint = Danger)
+                        Spacer(Modifier.width(Space.md))
+                        Column(Modifier.weight(1f)) {
+                            Text("Delete Item", color = Danger, style = MaterialTheme.typography.labelLarge)
+                            Text("Removed from every device that can see this vault.", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    addFieldTo?.let { sectionId ->
+        PassSheet({ addFieldTo = null }, "Add field", "Choose what kind of value it holds.") {
+            FieldKind.custom.forEach { kind ->
+                SheetRow(kind.label, kind.blurb, {
+                    addFieldTo = null
+                    val field = CustomField.new(kind)
+                    newFieldIds.add(field.id); custom.add(field); fieldSection[field.id] = sectionId
+                }) { KindTile(kind) }
+            }
+        }
+    }
+
+    pickDateFor?.let { target ->
+        val initial = runCatching { LocalDate.parse(current(target)).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
+        val state = rememberDatePickerState(initialSelectedDateMillis = initial)
+        DatePickerDialog(
+            onDismissRequest = { pickDateFor = null },
+            colors = DatePickerDefaults.colors(containerColor = colors.surface),
+            shape = RoundedCornerShape(Radius.large), tonalElevation = 0.dp,
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { set(target, Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
+                    pickDateFor = null
+                }) { Text("Done") }
+            },
+            dismissButton = { TextButton(onClick = { pickDateFor = null }) { Text("Cancel", color = colors.muted) } },
+        ) {
+            DatePicker(state, colors = DatePickerDefaults.colors(
+                containerColor = colors.surface, selectedDayContainerColor = colors.accent, selectedDayContentColor = colors.onAccent,
+                todayDateBorderColor = colors.accent, todayContentColor = colors.text,
+                selectedYearContainerColor = colors.accent, selectedYearContentColor = colors.onAccent,
+            ))
+        }
+    }
+
+    pickMonthFor?.let { target ->
+        MonthYearDialog(current(target), onPick = { set(target, it); pickMonthFor = null }, onDismiss = { pickMonthFor = null })
+    }
+
+    if (confirmDelete && item != null) {
+        ConfirmDialog("Delete ${base.displayTitle}?", "It's removed from every device that can see this vault.", "Delete",
+                      onConfirm = { scope.launch { runCatching { store.delete(item) }.onSuccess { onDone(null) }.onFailure { error = it.message } } },
+                      onDismiss = { confirmDelete = false })
+    }
+}
+
+/** Picks a month of a year, stored as "YYYY-MM". */
+@Composable
+private fun MonthYearDialog(initial: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val start = runCatching { YearMonth.parse(initial) }.getOrNull() ?: YearMonth.now()
+    var year by remember { mutableIntStateOf(start.year) }
+    var month by remember { mutableIntStateOf(start.monthValue) }
+    val p = Palette
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = p.surface, tonalElevation = 0.dp, shape = RoundedCornerShape(Radius.large),
+        modifier = Modifier.border(edgeLight(), RoundedCornerShape(Radius.large)),
+        title = { Text("Month & Year", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    RoundAction(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous year", { year-- }, bordered = true)
+                    Text("$year", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    RoundAction(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next year", { year++ }, bordered = true)
+                }
+                (1..12).chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { m ->
+                            val on = m == month
+                            Box(Modifier.weight(1f).height(40.dp).clip(Pill).background(if (on) p.accent else p.raised)
+                                    .clickable { month = m }, contentAlignment = Alignment.Center) {
+                                Text(Month.of(m).getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelLarge,
+                                     color = if (on) p.onAccent else p.text)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(YearMonth.of(year, month).toString()) }) { Text("Done") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.muted) } },
+    )
+}

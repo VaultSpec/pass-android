@@ -2,16 +2,30 @@ package com.vaultspec.pass.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,72 +40,106 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.vaultspec.pass.BuildConfig
 import com.vaultspec.pass.data.PassStore
 import kotlinx.coroutines.launch
 
-private val autoLockChoices = listOf(0 to "Now", 60 to "1 min", 300 to "5 min", 900 to "15 min", 3600 to "1 hour")
+private val autoLockChoices = listOf(0 to "Now", 60 to "1m", 300 to "5m", 900 to "15m", 3600 to "1h")
 
 @Composable
-fun SettingsScreen(store: PassStore, onBack: () -> Unit) {
+fun SettingsScreen(store: PassStore) {
     var page by remember { mutableStateOf("main") }
     when (page) {
         "password" -> { ChangePasswordScreen(store) { page = "main" }; return }
         "delete" -> { DeleteAccountScreen(store) { page = "main" }; return }
     }
     val activity = LocalContext.current as FragmentActivity
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vaults by store.vaults.collectAsState()
     val items by store.items.collectAsState()
     var biometrics by remember { mutableStateOf(store.biometricsEnabled) }
     var autoLock by remember { mutableIntStateOf(store.autoLockSeconds) }
     var confirmSignOut by remember { mutableStateOf(false) }
-    BackHandler(onBack = onBack)
+    val scroll = rememberScrollState()
+    val colors = Palette
 
-    FormPage {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onBack) { Text("Done") }
+    Column(Modifier.fillMaxSize()) {
+        TopBar("Settings", eyebrow = "Account and security", divider = scroll.value > 0) {
+            RoundAction(Icons.Outlined.Lock, "Lock now", { store.lock() }, bordered = true)
         }
-        Section("Account") {
-            Text(store.email, style = MaterialTheme.typography.bodyLarge)
-            Text("Key fingerprint", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(store.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-        }
-        Section("Security") {
-            if (canUseBiometrics(activity)) {
-                Toggle("Unlock with fingerprint or face", biometrics) { on ->
-                    if (on) {
-                        authenticate(activity, store.biometricEnrolCipher(), "Turn on biometric unlock") { cipher ->
-                            store.enableBiometrics(cipher); biometrics = true
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Space.lg), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(top = Space.xs, bottom = LocalNavClearance.current + Space.xxl),
+                   verticalArrangement = Arrangement.spacedBy(Space.xl)) {
+                Row(Modifier.fillMaxWidth().card(Radius.large).padding(Space.lg), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
+                    Box(Modifier.size(56.dp).clip(CircleShape).background(BrandGradient), contentAlignment = Alignment.Center) {
+                        Text(store.email.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = OnAccent)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(store.email, style = MaterialTheme.typography.titleMedium)
+                        Text("${vaults.size} vault${if (vaults.size == 1) "" else "s"} · ${items.size} item${if (items.size == 1) "" else "s"}",
+                             style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    }
+                }
+                RowGroup(title = "Security") {
+                    if (canUseBiometrics(activity)) {
+                        Toggle("Unlock with fingerprint or face", biometrics, icon = Icons.Outlined.Fingerprint) { on ->
+                            if (on) {
+                                authenticate(activity, store.biometricEnrolCipher(), "Turn on biometric unlock") { cipher ->
+                                    store.enableBiometrics(cipher); biometrics = true
+                                }
+                            } else { store.disableBiometrics(); biometrics = false }
                         }
-                    } else { store.disableBiometrics(); biometrics = false }
+                        RowDivider()
+                    }
+                    Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconDisc(Icons.Outlined.Timer)
+                            Spacer(Modifier.width(Space.md))
+                            Text("Lock after leaving the app", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        }
+                        SegmentedControl(autoLockChoices, autoLock, { autoLock = it; store.autoLockSeconds = it })
+                    }
+                    RowDivider()
+                    Action("Change Password", Icons.Outlined.Key) { page = "password" }
+                    RowDivider()
+                    Action("Lock Now", Icons.Outlined.Lock) { store.lock() }
                 }
-            }
-            Text("Lock after", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.fillMaxWidth()) {
-                autoLockChoices.forEach { (seconds, label) ->
-                    FilterChip(selected = autoLock == seconds, onClick = { autoLock = seconds; store.autoLockSeconds = seconds },
-                               label = { Text(label) }, modifier = Modifier.padding(end = 6.dp))
+                RowGroup(title = "Encryption") {
+                    Column(Modifier.fillMaxWidth().clickable { copySensitive(context, scope, "Key fingerprint", store.fingerprint) }.padding(Space.lg),
+                           verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Key fingerprint", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                        Text(store.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    RowDivider()
+                    Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                            Tag("AES-256-GCM"); Tag("X-Wing"); Tag("ML-DSA-65")
+                        }
+                        Text("Items are encrypted on this device. Vault keys are protected with X-Wing (ML-KEM-768 + X25519), so data stays safe against future quantum computers.",
+                             style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    }
                 }
+                RowGroup(title = "Account") {
+                    Action("Sign Out", Icons.AutoMirrored.Outlined.Logout) { confirmSignOut = true }
+                    RowDivider()
+                    Action("Delete Account", Icons.Outlined.DeleteForever, MaterialTheme.colorScheme.error) { page = "delete" }
+                }
+                Text("VaultSpec Pass ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = colors.faint,
+                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
-            Action("Change Password", Icons.Outlined.Key) { page = "password" }
-            Action("Lock Now", Icons.Outlined.Lock) { store.lock() }
         }
-        Section("Vault") {
-            Text("${vaults.size} vault${if (vaults.size == 1) "" else "s"} · ${items.size} item${if (items.size == 1) "" else "s"}")
-            Text("Items are encrypted with AES-256-GCM on this device. Vault keys are protected with X-Wing (ML-KEM-768 + X25519), so data stays safe against future quantum computers.",
-                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Section("About") { Text("Version ${BuildConfig.VERSION_NAME}") }
-        SecondaryButton("Sign Out", { confirmSignOut = true })
-        TextButton(onClick = { page = "delete" }) { Text("Delete Account", color = MaterialTheme.colorScheme.error) }
     }
     if (confirmSignOut) {
         ConfirmDialog("Sign out of VaultSpec Pass?", "Everything is removed from this device. Your vault stays in your account.", "Sign Out",
@@ -100,18 +148,12 @@ fun SettingsScreen(store: PassStore, onBack: () -> Unit) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-             modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
-        Column(Modifier.fillMaxWidth().glass(22.dp).padding(16.dp)) { content() }
-    }
-}
-
-@Composable
-private fun Action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Accent); Spacer(Modifier.width(12.dp)); Text(label, color = Accent)
+private fun Action(label: String, icon: ImageVector, tint: Color? = null, onClick: () -> Unit) {
+    val p = Palette
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Space.lg, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconDisc(icon, tint = tint ?: p.text); Spacer(Modifier.width(Space.md))
+        Text(label, color = tint ?: p.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.faint, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -124,20 +166,19 @@ private fun ChangePasswordScreen(store: PassStore, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
-    FormPage {
-        Text("Change Password", style = MaterialTheme.typography.headlineMedium)
-        PassField(current, { current = it }, "Current password", secret = true)
-        PassField(new, { new = it }, "New password", secret = true)
-        PassField(confirmation, { confirmation = it }, "Confirm new password", secret = true, imeAction = ImeAction.Done)
-        StrengthMeter(new)
+    FormPage(onBack) {
+        Text("Change password", style = MaterialTheme.typography.displaySmall)
         Text("Your vault isn't re-encrypted; only the key that opens it changes. Other devices are signed out.",
-             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+             style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+        PassField(current, { current = it }, "Current password", icon = Icons.Outlined.Lock, secret = true)
+        PassField(new, { new = it }, "New password", icon = Icons.Outlined.Key, secret = true)
+        PassField(confirmation, { confirmation = it }, "Confirm new password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Done)
+        StrengthMeter(new)
         ErrorText(error)
         PrimaryButton("Save", {
             working = true; error = null
             scope.launch { runCatching { store.changePassword(current, new, confirmation) }.onSuccess { onBack() }.onFailure { error = it.message }; working = false }
         }, working = working, enabled = current.isNotEmpty() && new.isNotEmpty())
-        TextButton(onClick = onBack) { Text("Cancel") }
     }
 }
 
@@ -148,16 +189,16 @@ private fun DeleteAccountScreen(store: PassStore, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
-    FormPage {
-        Text("Delete Account", style = MaterialTheme.typography.headlineMedium)
+    FormPage(onBack) {
+        Text("Delete account", style = MaterialTheme.typography.displaySmall)
         Text("Deletes your account, every vault you own and everything in them. People you shared with lose access. This can't be undone.",
-             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-        PassField(password, { password = it }, "Password", secret = true, imeAction = ImeAction.Done)
+             style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+        PassField(password, { password = it }, "Password", icon = Icons.Outlined.Lock, secret = true, imeAction = ImeAction.Done)
         ErrorText(error)
         PrimaryButton("Delete Account", {
             working = true; error = null
             scope.launch { runCatching { store.deleteAccount(password) }.onFailure { error = it.message }; working = false }
-        }, working = working, enabled = password.isNotEmpty())
-        TextButton(onClick = onBack) { Text("Cancel") }
+        }, working = working, enabled = password.isNotEmpty(), color = Danger)
+        TextButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel", color = Palette.muted) }
     }
 }

@@ -1,0 +1,198 @@
+package com.vaultspec.pass.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.vaultspec.pass.data.FieldKind
+import com.vaultspec.pass.data.Item
+import com.vaultspec.pass.data.ItemPayload
+import com.vaultspec.pass.data.ItemType
+import com.vaultspec.pass.data.OneTimeCode
+import com.vaultspec.pass.data.PassStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/** One line on a detail card, whatever it came from: a built-in field, a website or a custom field. */
+private data class DetailLine(val id: String, val label: String, val value: String, val kind: FieldKind, val cardNumber: Boolean = false)
+
+/** The item's cards in order: built-in fields, websites, fields without a section, then each named section. */
+private fun detailGroups(p: ItemPayload): List<Pair<String?, List<DetailLine>>> {
+    val builtIn = p.filledFields.map { (spec, value) ->
+        DetailLine(spec.key, spec.label, value, spec.kind, cardNumber = p.type == ItemType.CARD && spec.key == "number")
+    }
+    val websites = p.urls.mapIndexed { i, url -> DetailLine("url$i", if (p.urls.size == 1) "Website" else "Website ${i + 1}", url, FieldKind.URL) }
+    val sections = p.customSections.map { (name, fields) ->
+        (name.ifEmpty { "Other Fields" } as String?) to fields.filter { it.value.isNotEmpty() }
+            .map { DetailLine(it.id, it.label.ifBlank { it.kind.label }, it.value, it.kind) }
+    }
+    return (listOf(null to builtIn, "Websites" to websites) + sections).filter { it.second.isNotEmpty() }
+}
+
+@Composable
+fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, onEdit: () -> Unit) {
+    val p = item.payload
+    val vaults by store.vaults.collectAsState()
+    val vault = vaults.firstOrNull { it.id == item.vaultId }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var toast by remember { mutableStateOf<String?>(null) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    LaunchedEffect(toast) { if (toast != null) { delay(1600); toast = null } }
+    if (!wide) BackHandler(onBack = onBack)
+    val copy = { label: String, value: String -> copySensitive(context, scope, label, value); toast = "$label copied" }
+    val groups = detailGroups(p)
+    val colors = Palette
+    val scroll = rememberScrollState()
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            TopBar(if (scroll.value > 220) p.displayTitle else "", centered = true, divider = scroll.value > 0,
+                   navigation = if (wide) null else { { RoundAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, bordered = true) } }) {
+                if (vault?.canEdit == true) {
+                    RoundAction(if (p.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                if (p.favorite) "Remove from favorites" else "Add to favorites", {
+                        scope.launch { runCatching { store.save(p.withFavorite(!p.favorite), item, item.vaultId) }.onFailure { toast = it.message } }
+                    }, tint = if (p.favorite) Favorite else colors.text, bordered = true)
+                    CompactButton("Edit", onEdit, icon = Icons.Rounded.Edit, primary = true)
+                }
+            }
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Space.lg), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(bottom = LocalNavClearance.current + Space.xxl),
+                       verticalArrangement = Arrangement.spacedBy(Space.xl)) {
+                    Column(Modifier.padding(top = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+                        ItemIcon(p, 72.dp)
+                        Text(p.displayTitle, style = MaterialTheme.typography.displaySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                            Tag(p.type.label, icon = p.type.icon, tint = p.type.tint)
+                            vault?.let { Tag(it.name, icon = Icons.Rounded.Folder) }
+                        }
+                    }
+                    groups.forEach { (title, lines) ->
+                        RowGroup(title = title) {
+                            lines.forEachIndexed { i, line ->
+                                if (i > 0) RowDivider()
+                                DetailRow(line, now, copy)
+                            }
+                        }
+                    }
+                    if (p.notes.isNotBlank()) {
+                        RowGroup(title = "Notes") {
+                            Text(p.notes, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth().padding(Space.lg))
+                        }
+                    }
+                    if (p.type == ItemType.SSH_KEY) ItemPayload.sshFingerprint(p.text("public_key"))?.let { fp ->
+                        RowGroup(title = "Fingerprint") {
+                            Text(fp, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace,
+                                 modifier = Modifier.clickable { copy("Fingerprint", fp) }.fillMaxWidth().padding(Space.lg))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Lock, null, tint = colors.faint, modifier = Modifier.padding(end = 6.dp).size(12.dp))
+                        Text("End-to-end encrypted · version ${item.version}", style = MaterialTheme.typography.bodySmall, color = colors.faint)
+                    }
+                }
+            }
+        }
+        PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LocalNavClearance.current + Space.lg))
+    }
+}
+
+@Composable
+private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Unit) {
+    val colors = Palette
+    val context = LocalContext.current
+    var revealed by remember(line.id) { mutableStateOf(false) }
+    val code = if (line.kind == FieldKind.TOTP) remember(line.value) { OneTimeCode.parse(line.value) } else null
+    val copyValue = code?.code(now) ?: line.value
+    val open: (() -> Unit)? = when (line.kind) {
+        FieldKind.URL -> { { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if ("://" in line.value) line.value else "https://${line.value}"))) } } }
+        FieldKind.EMAIL -> { { runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${line.value}"))) } } }
+        FieldKind.PHONE -> { { runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${line.value}"))) } } }
+        else -> null
+    }
+
+    Row(Modifier.fillMaxWidth().clickable { copy(line.label, copyValue) }.padding(start = Space.lg, end = Space.sm, top = 14.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(line.label, style = MaterialTheme.typography.labelMedium, color = colors.muted)
+            when {
+                line.kind == FieldKind.TOTP && code != null -> TotpBar(code, now, Modifier.padding(top = 2.dp))
+                line.kind == FieldKind.TOTP -> Text("Not a valid setup key", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                line.kind.secret && !revealed -> Text("••••••••••••", style = MonoStyle, color = colors.text)
+                line.kind.secret -> Text(
+                    if (line.cardNumber) AnnotatedString(ItemPayload.groupCardNumber(line.value)) else passwordAnnotated(line.value),
+                    style = MonoStyle, color = colors.text)
+                line.kind == FieldKind.DATE -> Text(formatDate(line.value), style = MaterialTheme.typography.bodyLarge)
+                line.kind == FieldKind.MONTH_YEAR -> Text(formatMonthYear(line.value), style = MaterialTheme.typography.bodyLarge)
+                line.kind == FieldKind.URL || line.kind == FieldKind.EMAIL -> Text(line.value, style = MaterialTheme.typography.bodyLarge, color = Color(0xFF6EA8FF))
+                else -> Text(line.value, style = MaterialTheme.typography.bodyLarge,
+                             fontFamily = if (line.kind == FieldKind.MULTILINE && line.value.length > 80) FontFamily.Monospace else null)
+            }
+        }
+        if (line.kind.secret) RoundAction(if (revealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                          if (revealed) "Hide ${line.label}" else "Show ${line.label}", { revealed = !revealed })
+        open?.let {
+            RoundAction(when (line.kind) { FieldKind.EMAIL -> Icons.Rounded.Email; FieldKind.PHONE -> Icons.Rounded.Call; else -> Icons.Rounded.OpenInNew },
+                        "Open ${line.label}", it)
+        }
+        RoundAction(Icons.Outlined.ContentCopy, "Copy ${line.label}", { copy(line.label, copyValue) }, tint = colors.text)
+    }
+}
+
+/** ISO dates ("2027-03-14") in the reader's locale; anything else as typed. */
+fun formatDate(value: String): String =
+    runCatching { LocalDate.parse(value).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) }.getOrDefault(value)
+
+/** "2029-08" as "Aug 2029"; anything else as typed. */
+fun formatMonthYear(value: String): String =
+    runCatching { YearMonth.parse(value).format(DateTimeFormatter.ofPattern("MMM yyyy")) }.getOrDefault(value)

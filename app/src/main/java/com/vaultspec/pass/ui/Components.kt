@@ -5,31 +5,84 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Api
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CardMembership
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.CurrencyBitcoin
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.FlightTakeoff
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,16 +90,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vaultspec.pass.data.FieldKind
+import com.vaultspec.pass.data.ItemPayload
+import com.vaultspec.pass.data.ItemType
+import com.vaultspec.pass.data.OneTimeCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -54,7 +125,397 @@ import java.security.SecureRandom
 import kotlin.math.abs
 import kotlin.math.ln
 
-/** A labelled field on a frosted card. */
+// ─── Item visuals ────────────────────────────────────────────────────────────
+
+val ItemType.icon: ImageVector
+    get() = when (this) {
+        ItemType.LOGIN -> Icons.Rounded.Key
+        ItemType.PASSWORD -> Icons.Rounded.Password
+        ItemType.NOTE -> Icons.AutoMirrored.Rounded.StickyNote2
+        ItemType.API_CREDENTIAL -> Icons.Rounded.Api
+        ItemType.CARD -> Icons.Rounded.CreditCard
+        ItemType.IDENTITY -> Icons.Rounded.Badge
+        ItemType.BANK_ACCOUNT -> Icons.Rounded.AccountBalance
+        ItemType.WIFI -> Icons.Rounded.Wifi
+        ItemType.SSH_KEY -> Icons.Rounded.Terminal
+        ItemType.DATABASE -> Icons.Rounded.Storage
+        ItemType.SERVER -> Icons.Rounded.Dns
+        ItemType.SOFTWARE_LICENSE -> Icons.Rounded.WorkspacePremium
+        ItemType.CRYPTO_WALLET -> Icons.Rounded.CurrencyBitcoin
+        ItemType.EMAIL_ACCOUNT -> Icons.Rounded.AlternateEmail
+        ItemType.PASSPORT -> Icons.Rounded.FlightTakeoff
+        ItemType.DRIVER_LICENSE -> Icons.Rounded.DirectionsCar
+        ItemType.MEMBERSHIP -> Icons.Rounded.CardMembership
+        ItemType.OTHER -> Icons.Rounded.Category
+    }
+
+/** Each type's glyph colour: the only colour in the UI, like brand logos on black discs. */
+val ItemType.tint: Color
+    get() = when (this) {
+        ItemType.LOGIN -> Color(0xFF6EA8FF)
+        ItemType.PASSWORD -> Color(0xFF2DD4BF)
+        ItemType.NOTE -> Color(0xFFFBBF24)
+        ItemType.API_CREDENTIAL -> Color(0xFF34D399)
+        ItemType.CARD -> Color(0xFFF472B6)
+        ItemType.IDENTITY -> Color(0xFFA78BFA)
+        ItemType.BANK_ACCOUNT -> Color(0xFFFB923C)
+        ItemType.WIFI -> Color(0xFF22D3EE)
+        ItemType.SSH_KEY -> Color(0xFFA3E635)
+        ItemType.DATABASE -> Color(0xFFF87171)
+        ItemType.SERVER -> Color(0xFF818CF8)
+        ItemType.SOFTWARE_LICENSE -> Color(0xFFFACC15)
+        ItemType.CRYPTO_WALLET -> Color(0xFFF59E0B)
+        ItemType.EMAIL_ACCOUNT -> Color(0xFF38BDF8)
+        ItemType.PASSPORT -> Color(0xFFC084FC)
+        ItemType.DRIVER_LICENSE -> Color(0xFF4ADE80)
+        ItemType.MEMBERSHIP -> Color(0xFFFB7185)
+        ItemType.OTHER -> Color(0xFFA1A1AA)
+    }
+
+val ItemType.blurb: String
+    get() = when (this) {
+        ItemType.LOGIN -> "Username, password and one-time codes for a site"
+        ItemType.PASSWORD -> "A single password, nothing else"
+        ItemType.NOTE -> "Encrypted free-form text"
+        ItemType.API_CREDENTIAL -> "Keys and tokens for an API or service"
+        ItemType.CARD -> "Number, expiry and security code"
+        ItemType.IDENTITY -> "Name, address and contact details"
+        ItemType.BANK_ACCOUNT -> "Account, routing and SWIFT numbers"
+        ItemType.WIFI -> "Network name and password"
+        ItemType.SSH_KEY -> "Private key, public key and passphrase"
+        ItemType.DATABASE -> "Host, port and credentials"
+        ItemType.SERVER -> "Admin URL and credentials"
+        ItemType.SOFTWARE_LICENSE -> "License key and registration details"
+        ItemType.CRYPTO_WALLET -> "Recovery phrase and wallet address"
+        ItemType.EMAIL_ACCOUNT -> "Mailbox login and server settings"
+        ItemType.PASSPORT -> "Passport number and dates"
+        ItemType.DRIVER_LICENSE -> "License number, class and expiry"
+        ItemType.MEMBERSHIP -> "Loyalty, gym or club membership"
+        ItemType.OTHER -> ""
+    }
+
+/** How the "New Item" sheet groups the types. Every creatable type appears once. */
+val newItemGroups: List<Pair<String, List<ItemType>>> = listOf(
+    "Popular" to listOf(ItemType.LOGIN, ItemType.PASSWORD, ItemType.NOTE, ItemType.API_CREDENTIAL),
+    "Finance" to listOf(ItemType.CARD, ItemType.BANK_ACCOUNT, ItemType.CRYPTO_WALLET),
+    "Identity" to listOf(ItemType.IDENTITY, ItemType.PASSPORT, ItemType.DRIVER_LICENSE, ItemType.MEMBERSHIP),
+    "Infrastructure" to listOf(ItemType.SERVER, ItemType.DATABASE, ItemType.SSH_KEY, ItemType.WIFI, ItemType.EMAIL_ACCOUNT,
+                               ItemType.SOFTWARE_LICENSE),
+)
+
+val FieldKind.icon: ImageVector
+    get() = when (this) {
+        FieldKind.CONCEALED, FieldKind.CONCEALED_MULTILINE -> Icons.Rounded.Password
+        FieldKind.TOTP -> Icons.Rounded.Schedule
+        FieldKind.URL -> Icons.Rounded.Link
+        FieldKind.EMAIL -> Icons.Rounded.Email
+        FieldKind.PHONE -> Icons.Rounded.Phone
+        FieldKind.DATE -> Icons.Rounded.Event
+        FieldKind.MONTH_YEAR -> Icons.Rounded.CalendarMonth
+        FieldKind.MULTILINE -> Icons.AutoMirrored.Rounded.Notes
+        FieldKind.TEXT, FieldKind.NUMBER -> Icons.Rounded.TextFields
+    }
+
+val FieldKind.blurb: String
+    get() = when (this) {
+        FieldKind.TEXT -> "Any visible text"
+        FieldKind.CONCEALED -> "Hidden until revealed, with a generator"
+        FieldKind.TOTP -> "Six-digit codes from a setup key"
+        FieldKind.URL -> "A link you can open"
+        FieldKind.EMAIL -> "An address you can write to"
+        FieldKind.PHONE -> "A number you can call"
+        FieldKind.DATE -> "A calendar date"
+        FieldKind.MONTH_YEAR -> "Expiry or renewal month"
+        FieldKind.MULTILINE -> "Longer text over several lines"
+        FieldKind.NUMBER, FieldKind.CONCEALED_MULTILINE -> ""
+    }
+
+/** A dark disc holding the type's coloured icon. */
+@Composable
+fun TypeTile(type: ItemType, size: Dp = 48.dp) {
+    val p = Palette
+    Box(Modifier.size(size).clip(CircleShape).background(p.well).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(type.icon, null, tint = type.tint, modifier = Modifier.size(size * 0.46f))
+    }
+}
+
+/** Logins get a monogram coloured from their name; everything else gets its type's disc. */
+@Composable
+fun ItemIcon(payload: ItemPayload, size: Dp = 48.dp) {
+    if (payload.type == ItemType.LOGIN) Monogram(payload.displayTitle, size) else TypeTile(payload.type, size)
+}
+
+/** A dark disc with the item's initial, coloured consistently from its name. */
+@Composable
+fun Monogram(name: String, size: Dp = 48.dp) {
+    // Same hash as the iOS app (64-bit, wrapping, over Unicode code points), so items match across devices
+    var hash = 5381L
+    name.lowercase().codePoints().forEach { hash = hash * 33 + it }
+    val hue = (abs(hash) % 360).toFloat()
+    val p = Palette
+    Box(Modifier.size(size).clip(CircleShape).background(p.well).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
+        Text(name.take(1).uppercase(), color = if (p.dark) Color.hsv(hue, 0.55f, 1f) else Color.hsv(hue, 0.7f, 0.65f),
+             fontWeight = FontWeight.Bold, fontSize = (size.value * 0.44f).sp)
+    }
+}
+
+/** A raised disc for a field kind, used in the "Add Field" sheet. */
+@Composable
+fun KindTile(kind: FieldKind, size: Dp = 44.dp) {
+    val p = Palette
+    Box(Modifier.size(size).clip(CircleShape).background(p.raised).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(kind.icon, null, tint = p.text, modifier = Modifier.size(size * 0.46f))
+    }
+}
+
+// ─── Hero ────────────────────────────────────────────────────────────────────
+
+/** A lit pill with an icon, set into a headline between words. */
+@Composable
+fun IconChip(icon: ImageVector, width: Dp = 64.dp, height: Dp = 44.dp, inverted: Boolean = false) {
+    val p = Palette
+    Box(Modifier.size(width, height).clip(Pill).background(litFace(inverted)).border(edgeLight(), Pill), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = if (inverted) Color(0xFF111113) else p.text, modifier = Modifier.size(height * 0.58f))
+    }
+}
+
+/** "Keep · your vault · safe", with icon chips between the words. */
+@Composable
+fun HeroHeadline(modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.displayMedium) {
+    val p = Palette
+    val chipHeight = (style.fontSize.value * 0.98f).dp
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Keep", style = style, color = p.text)
+            IconChip(Icons.Rounded.Key, width = chipHeight * 1.3f, height = chipHeight)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconChip(Icons.Rounded.Password, width = chipHeight * 1.9f, height = chipHeight)
+            Text("Your Vault", style = style, color = if (p.dark) Color(0xFFD4D4D8) else Color(0xFF52525B))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Safe", style = style, color = p.text)
+            IconChip(Icons.Rounded.Lock, width = chipHeight, height = chipHeight)
+        }
+    }
+}
+
+/** A tall pill card with a lit disc on the left, e.g. "Generate strong passwords". */
+@Composable
+fun PromoCard(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val p = Palette
+    Row(modifier.fillMaxWidth().cardShape(RoundedCornerShape(Radius.large)).clickable(onClick = onClick).padding(Space.md),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        Box(Modifier.size(52.dp).clip(CircleShape).background(litFace(inverted = p.dark)).border(edgeLight(), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = Color(0xFF111113), modifier = Modifier.size(22.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.muted)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.muted, modifier = Modifier.padding(end = 4.dp))
+    }
+}
+
+// ─── Layout ──────────────────────────────────────────────────────────────────
+
+/**
+ * A screen header. [centered] for sub-screens (circle buttons either side of a short title);
+ * otherwise a large left-aligned title with a small eyebrow above it.
+ */
+@Composable
+fun TopBar(
+    title: String, modifier: Modifier = Modifier, eyebrow: String? = null, divider: Boolean = false, centered: Boolean = false,
+    navigation: (@Composable () -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {},
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(if (centered || title.isEmpty()) 64.dp else 76.dp).padding(horizontal = Space.lg),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            navigation?.invoke()
+            Column(Modifier.weight(1f), horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+                eyebrow?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.muted, maxLines = 1) }
+                Text(title, style = if (centered) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            actions()
+        }
+        if (divider) HorizontalDivider(thickness = 1.dp, color = Palette.outline)
+    }
+}
+
+/** A heading over a list: title on the left, an optional action ("See all") on the right. */
+@Composable
+fun SectionTitle(title: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null) {
+    val p = Palette
+    Row(modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        action?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = p.muted,
+                 modifier = Modifier.clip(Pill).then(if (onAction != null) Modifier.clickable(onClick = onAction) else Modifier)
+                     .padding(horizontal = 8.dp, vertical = 4.dp))
+        }
+    }
+}
+
+/** A card of rows separated by hairlines, with a heading above it. */
+@Composable
+fun RowGroup(modifier: Modifier = Modifier, title: String? = null, trailing: (@Composable () -> Unit)? = null,
+             content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxWidth()) {
+        if (title != null || trailing != null) {
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 4.dp, bottom = Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                Text(title.orEmpty(), style = MaterialTheme.typography.titleSmall, color = Palette.muted, modifier = Modifier.weight(1f))
+                trailing?.invoke()
+            }
+        }
+        Column(Modifier.fillMaxWidth().card(), content = content)
+    }
+}
+
+@Composable
+fun RowDivider(inset: Dp = Space.lg) = HorizontalDivider(Modifier.padding(start = inset), thickness = 1.dp, color = Palette.outline)
+
+/** A small pill label: an item's type, a vault, a filter. */
+@Composable
+fun Tag(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Palette.muted, selected: Boolean = false) {
+    val p = Palette
+    Row(modifier.height(30.dp).clip(Pill).background(if (selected) p.accent else p.raised).padding(horizontal = Space.md),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        icon?.let { Icon(it, null, tint = if (selected) p.onAccent else tint, modifier = Modifier.size(14.dp)) }
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) p.onAccent else p.text, maxLines = 1)
+    }
+}
+
+/** A key-cap style count, e.g. results in the search pill. */
+@Composable
+fun Kbd(text: String) {
+    val p = Palette
+    Text(text, style = MaterialTheme.typography.labelSmall, color = p.muted,
+         modifier = Modifier.clip(Pill).background(p.raised).padding(horizontal = 8.dp, vertical = 3.dp))
+}
+
+/** Pick one of a few options, as a pill track with a solid accent thumb. */
+@Composable
+fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val p = Palette
+    Row(modifier.fillMaxWidth().height(48.dp).cardShape(Pill).padding(4.dp)) {
+        options.forEach { (value, label) ->
+            val on = value == selected
+            Box(Modifier.weight(1f).fillMaxHeight().clip(Pill).then(if (on) Modifier.background(p.accent) else Modifier)
+                    .clickable { onSelect(value) }, contentAlignment = Alignment.Center) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) p.onAccent else p.muted, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** A bottom sheet with a title, holding a list of [SheetRow]s. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PassSheet(onDismiss: () -> Unit, title: String, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val p = Palette
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = p.surface, contentColor = p.text, scrimColor = Color.Black.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(topStart = Radius.large, topEnd = Radius.large), tonalElevation = 0.dp,
+        dragHandle = { Box(Modifier.padding(vertical = Space.md).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(p.strong)) },
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = Space.lg)) {
+            Column(Modifier.padding(horizontal = Space.xl).padding(bottom = Space.sm)) {
+                Text(title, style = MaterialTheme.typography.headlineSmall)
+                subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = p.muted, modifier = Modifier.padding(top = 4.dp)) }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+fun SheetHeading(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = Palette.muted,
+         modifier = Modifier.padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = Space.xs))
+}
+
+@Composable
+fun SheetRow(title: String, description: String?, onClick: () -> Unit, trailing: (@Composable () -> Unit)? = null, leading: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Space.xl, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        leading()
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (!description.isNullOrEmpty()) Text(description, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        }
+        trailing?.invoke()
+    }
+}
+
+/** A brief confirmation pill at the bottom of the screen ("Password copied"). */
+@Composable
+fun PassSnackbar(message: String?, modifier: Modifier = Modifier) {
+    var last by remember { mutableStateOf("") }
+    if (message != null) last = message
+    val p = Palette
+    AnimatedVisibility(message != null, modifier,
+                       enter = fadeIn(tween(140)) + slideInVertically(tween(180)) { it / 2 },
+                       exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 2 }) {
+        Row(Modifier.height(48.dp).clip(Pill).background(p.accent).padding(start = 14.dp, end = 18.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            Icon(Icons.Rounded.CheckCircle, null, tint = p.onAccent, modifier = Modifier.size(18.dp))
+            Text(last, style = MaterialTheme.typography.labelLarge, color = p.onAccent)
+        }
+    }
+}
+
+@Composable
+fun EmptyState(icon: ImageVector, title: String, message: String, modifier: Modifier = Modifier) {
+    val p = Palette
+    Column(modifier.padding(Space.xxl), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(64.dp).clip(CircleShape).background(litFace()).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = p.text, modifier = Modifier.size(26.dp))
+        }
+        Spacer(Modifier.height(Space.sm))
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = p.muted, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun Toggle(label: String, value: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
+    val p = Palette
+    Row(modifier.fillMaxWidth().clickable { onChange(!value) }.padding(horizontal = Space.lg, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        icon?.let { IconDisc(it); Spacer(Modifier.width(Space.md)) }
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Switch(value, onChange, colors = SwitchDefaults.colors(
+            checkedTrackColor = p.accent, checkedThumbColor = p.onAccent, checkedBorderColor = p.accent, checkedIconColor = p.accent,
+            uncheckedTrackColor = p.raised, uncheckedThumbColor = p.muted, uncheckedBorderColor = p.strong,
+        ))
+    }
+}
+
+/** A small raised disc around a row's icon. */
+@Composable
+fun IconDisc(icon: ImageVector, tint: Color = Palette.text, size: Dp = 36.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(Palette.raised), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(size * 0.5f))
+    }
+}
+
+@Composable
+fun ConfirmDialog(title: String, message: String, action: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val p = Palette
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+                text = { Text(message, style = MaterialTheme.typography.bodyMedium, color = p.muted) },
+                containerColor = p.surface, shape = RoundedCornerShape(Radius.large), tonalElevation = 0.dp,
+                modifier = Modifier.border(edgeLight(), RoundedCornerShape(Radius.large)),
+                confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(action, color = Danger) } },
+                dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.muted) } })
+}
+
+// ─── Inputs ──────────────────────────────────────────────────────────────────
+
+/** A standalone pill field with its label above, used on the sign-in and settings forms. */
 @Composable
 fun PassField(
     value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier,
@@ -62,81 +523,215 @@ fun PassField(
     imeAction: ImeAction = ImeAction.Next, onDone: () -> Unit = {}, singleLine: Boolean = true, monospace: Boolean = false,
 ) {
     var reveal by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        value = value, onValueChange = onValueChange, label = { Text(label) },
-        leadingIcon = icon?.let { { Icon(it, null) } },
-        trailingIcon = if (secret) {
-            { IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (reveal) "Hide" else "Show") } }
-        } else null,
-        visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, imeAction = imeAction,
-                                          autoCorrectEnabled = false),
-        keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }),
-        singleLine = singleLine,
-        textStyle = if (monospace) MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-                    else MaterialTheme.typography.bodyLarge,
-        shape = RoundedCornerShape(20.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color.White.copy(alpha = 0.10f), unfocusedContainerColor = Color.White.copy(alpha = 0.08f),
-            unfocusedBorderColor = Color.White.copy(alpha = 0.16f), focusedBorderColor = Accent,
-        ),
-        modifier = modifier.fillMaxWidth(),
-    )
-}
-
-@Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, working: Boolean = false,
-                  workingText: String? = null, enabled: Boolean = true) {
-    Button(
-        onClick = onClick, enabled = enabled && !working, shape = RoundedCornerShape(26.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Accent, disabledContainerColor = Color.White.copy(alpha = 0.12f)),
-        modifier = modifier.fillMaxWidth().height(56.dp),
-    ) {
-        if (working) {
-            CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-            Box(Modifier.width(10.dp))
+    var focused by remember { mutableStateOf(false) }
+    val p = Palette
+    val style = MaterialTheme.typography.bodyLarge.copy(color = p.text, fontFamily = if (monospace) FontFamily.Monospace else null)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (focused) p.text else p.muted, modifier = Modifier.padding(start = Space.lg))
+        Row(Modifier.fillMaxWidth().height(ControlSize.large).clip(Pill).background(p.surface)
+                .border(if (focused) BorderStroke(1.5.dp, p.accent) else edgeLight(), Pill)
+                .padding(start = 18.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            icon?.let { Icon(it, null, tint = if (focused) p.text else p.muted, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(Space.md)) }
+            BasicTextField(
+                value = value, onValueChange = onValueChange, textStyle = style, cursorBrush = SolidColor(p.accent), singleLine = singleLine,
+                visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, imeAction = imeAction,
+                                                  autoCorrectEnabled = false),
+                keyboardActions = KeyboardActions(onDone = { onDone() }, onGo = { onDone() }, onSearch = { onDone() }),
+                modifier = Modifier.weight(1f).onFocusChanged { focused = it.isFocused },
+            )
+            if (secret) RoundAction(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (reveal) "Hide" else "Show",
+                                    { reveal = !reveal })
+            else Spacer(Modifier.width(Space.md))
         }
-        Text(if (working) workingText ?: text else text, style = MaterialTheme.typography.labelLarge, color = Color.White)
     }
 }
 
+/**
+ * One row of an item form: a small label over a borderless input, like a line on a card.
+ * [labelEditor] replaces the label with an editable one (custom fields).
+ */
 @Composable
-fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Button(
-        onClick = onClick, shape = RoundedCornerShape(26.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f), contentColor = MaterialTheme.colorScheme.onBackground),
-        modifier = modifier.fillMaxWidth().height(56.dp),
-    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+fun FormRow(
+    label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier,
+    placeholder: String = "", secret: Boolean = false, multiline: Boolean = false, monospace: Boolean = false,
+    keyboard: KeyboardType = KeyboardType.Text, labelEditor: (@Composable () -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val p = Palette
+    var reveal by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val style = MaterialTheme.typography.bodyLarge.copy(color = p.text, fontFamily = if (monospace || (secret && reveal)) FontFamily.Monospace else null)
+    Row(modifier.fillMaxWidth().padding(start = Space.lg, end = Space.sm, top = Space.md, bottom = Space.md), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f)) {
+            if (labelEditor != null) labelEditor()
+            else Text(label, style = MaterialTheme.typography.labelMedium, color = if (focused) p.text else p.muted)
+            Box(Modifier.padding(top = Space.xs)) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = style.copy(color = p.faint), maxLines = 1)
+                BasicTextField(
+                    value = value, onValueChange = onValueChange, textStyle = style, cursorBrush = SolidColor(p.accent),
+                    singleLine = !multiline, minLines = if (multiline) 2 else 1,
+                    visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(keyboardType = if (secret && !multiline) KeyboardType.Password else keyboard,
+                                                      autoCorrectEnabled = !secret && keyboard == KeyboardType.Text && multiline,
+                                                      imeAction = if (multiline) ImeAction.Default else ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                )
+            }
+        }
+        if (secret) RoundAction(if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (reveal) "Hide" else "Show",
+                                { reveal = !reveal })
+        trailing()
+    }
+}
+
+/** A row at the end of a card that adds something: a website, a field, a section. */
+@Composable
+fun AddRow(label: String, icon: ImageVector = Icons.Rounded.Add, onClick: () -> Unit) {
+    val p = Palette
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Space.lg, vertical = Space.md),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(p.accent), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = p.onAccent, modifier = Modifier.size(16.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = p.text)
+    }
+}
+
+// ─── Buttons and feedback ────────────────────────────────────────────────────
+
+/** The main action: an Ember gradient pill (or a solid [color], e.g. for destructive actions). */
+@Composable
+fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, working: Boolean = false,
+                  workingText: String? = null, enabled: Boolean = true, color: Color? = null) {
+    val p = Palette
+    val active = enabled && !working
+    val content = if (color != null) Color.White else p.onAccent
+    Row(modifier.fillMaxWidth().height(ControlSize.large).clip(Pill)
+            .then(when {
+                !(active || working) -> Modifier.background(p.raised)
+                color != null -> Modifier.background(color)
+                else -> Modifier.background(BrandGradient)
+            })
+            .clickable(enabled = active, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        if (working) {
+            CircularProgressIndicator(Modifier.size(18.dp), color = content, strokeWidth = 2.dp)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(if (working) workingText ?: text else text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+             color = if (active || working) content else p.faint)
+    }
+}
+
+/** A secondary action: a dark pill with a lit edge. */
+@Composable
+fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Palette.text) {
+    Row(modifier.fillMaxWidth().height(ControlSize.large).cardShape(Pill).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        icon?.let { Icon(it, null, tint = tint, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(Space.sm)) }
+        Text(text, style = MaterialTheme.typography.labelLarge, color = tint)
+    }
+}
+
+/** A small pill for headers: solid accent when [primary], otherwise outlined. */
+@Composable
+fun CompactButton(text: String, onClick: () -> Unit, icon: ImageVector? = null, primary: Boolean = false, enabled: Boolean = true) {
+    val p = Palette
+    Row(Modifier.height(ControlSize.medium).clip(Pill)
+            .then(when {
+                primary && enabled -> Modifier.background(BrandGradient)
+                primary -> Modifier.background(p.raised)
+                else -> Modifier.border(1.dp, p.strong, Pill)
+            })
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val color = when { primary && enabled -> p.onAccent; enabled -> p.text; else -> p.faint }
+        icon?.let { Icon(it, null, tint = color, modifier = Modifier.size(16.dp)) }
+        Text(text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = color)
+    }
+}
+
+/** A circle icon button: ghost on rows, outlined ([bordered]) in headers like the reference's menu button. */
+@Composable
+fun RoundAction(icon: ImageVector, description: String, onClick: () -> Unit, tint: Color = Palette.muted, bordered: Boolean = false) {
+    val p = Palette
+    val size = if (bordered) ControlSize.medium else 40.dp
+    Box(Modifier.size(size).clip(CircleShape)
+            .then(if (bordered) Modifier.border(1.dp, p.strong, CircleShape) else Modifier)
+            .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, description, tint = if (bordered && tint == p.muted) p.text else tint, modifier = Modifier.size(20.dp))
+    }
 }
 
 @Composable
 fun ErrorText(message: String?) {
     if (message == null) return
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-        Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        Icon(Icons.Rounded.Warning, null, tint = Danger, modifier = Modifier.size(16.dp))
+        Text(message, color = Danger, style = MaterialTheme.typography.bodySmall)
     }
 }
 
-/** Rounded tile with the item's initial, coloured consistently from its name. */
+/** Time left for a one-time code, as a small draining ring. */
 @Composable
-fun Monogram(name: String, size: androidx.compose.ui.unit.Dp = 42.dp) {
-    // Same hash as the iOS app (64-bit, wrapping, over Unicode code points), so items match across devices
-    var hash = 5381L
-    name.lowercase().codePoints().forEach { hash = hash * 33 + it }
-    val hue = (abs(hash) % 360).toFloat()
-    Box(
-        Modifier.size(size).background(
-            Brush.linearGradient(listOf(Color.hsv(hue, 0.62f, 0.95f), Color.hsv(hue, 0.78f, 0.72f))), RoundedCornerShape(size * 0.3f)
-        ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.46f).sp)
+fun CountdownRing(remaining: Int, period: Int, size: Dp = 22.dp) {
+    val color = if (remaining <= 5) Danger else Palette.accentText
+    val track = Palette.strong
+    Canvas(Modifier.size(size)) {
+        val stroke = 2.dp.toPx()
+        val inset = stroke / 2
+        val arcSize = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke)
+        drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(stroke))
+        drawArc(color, -90f, 360f * remaining / period, false, Offset(inset, inset), arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
     }
 }
+
+/** A one-time code: large and monospaced, with a pill draining toward the next code. */
+@Composable
+fun TotpBar(code: OneTimeCode, now: Long, modifier: Modifier = Modifier) {
+    val p = Palette
+    val remaining = code.secondsRemaining(now)
+    val urgent = remaining <= 5
+    val color = if (urgent) Danger else p.text
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(OneTimeCode.formatted(code.code(now)), style = MonoStyle.copy(fontSize = 28.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Medium),
+                 color = color, modifier = Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(Space.md))
+            Text("${remaining}s", style = MaterialTheme.typography.labelMedium, color = if (urgent) color else p.muted,
+                 modifier = Modifier.clip(Pill).background(p.raised).padding(horizontal = 8.dp, vertical = 2.dp))
+        }
+        Box(Modifier.width(160.dp).height(4.dp).clip(Pill).background(p.raised)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(remaining.toFloat() / code.period).clip(Pill).background(color))
+        }
+    }
+}
+
+/** A password with digits and symbols coloured, so look-alike characters are easy to tell apart. */
+@Composable
+fun passwordAnnotated(password: String): AnnotatedString {
+    val digit = Color(0xFF6EA8FF)
+    val symbol = Color(0xFFFFB020)
+    return buildAnnotatedString {
+        password.forEach { c ->
+            when {
+                c.isDigit() -> withStyle(SpanStyle(color = digit)) { append(c) }
+                !c.isLetter() -> withStyle(SpanStyle(color = symbol)) { append(c) }
+                else -> append(c)
+            }
+        }
+    }
+}
+
+val MonoStyle: TextStyle @Composable get() = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+
+// ─── Password strength and generator ─────────────────────────────────────────
 
 enum class Strength(val label: String, val color: Color) {
-    WEAK("Weak", Color(0xFFFF453A)), FAIR("Fair", Color(0xFFFF9F0A)), GOOD("Good", Color(0xFFFFD60A)), STRONG("Strong", Color(0xFF30D158));
+    WEAK("Weak", Color(0xFFFF5A5F)), FAIR("Fair", Color(0xFFFFB020)), GOOD("Good", Color(0xFFA3E635)), STRONG("Strong", Color(0xFF34D399));
 
     companion object {
         fun of(password: String): Strength {
@@ -152,22 +747,23 @@ enum class Strength(val label: String, val color: Color) {
 }
 
 @Composable
-fun StrengthMeter(password: String) {
+fun StrengthMeter(password: String, modifier: Modifier = Modifier) {
     val strength = Strength.of(password)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
         repeat(4) { i ->
-            Box(Modifier.weight(1f).height(5.dp).background(
-                if (password.isNotEmpty() && i <= strength.ordinal) strength.color else Color.White.copy(alpha = 0.18f), RoundedCornerShape(3.dp)))
+            Box(Modifier.weight(1f).height(4.dp).clip(Pill).background(
+                if (password.isNotEmpty() && i <= strength.ordinal) strength.color else Palette.raised))
         }
         Text(if (password.isEmpty()) "" else strength.label, color = strength.color, style = MaterialTheme.typography.labelMedium,
-             modifier = Modifier.width(52.dp).padding(start = 4.dp))
+             textAlign = TextAlign.End, modifier = Modifier.width(56.dp))
     }
 }
 
-/** Random passwords from the system CSPRNG, with at least one character of each chosen kind. */
+/** Random passwords (or PINs) from the system CSPRNG, with at least one character of each chosen kind. */
 data class PasswordGenerator(val length: Int = 20, val uppercase: Boolean = true, val digits: Boolean = true,
-                             val symbols: Boolean = true, val avoidAmbiguous: Boolean = true) {
+                             val symbols: Boolean = true, val avoidAmbiguous: Boolean = true, val pin: Boolean = false) {
     private fun sets(): List<String> {
+        if (pin) return listOf("0123456789")
         val ambiguous = "0O1lI|"
         return listOfNotNull(
             "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ".takeIf { uppercase },
@@ -186,6 +782,11 @@ data class PasswordGenerator(val length: Int = 20, val uppercase: Boolean = true
     }
 
     val entropy: Int get() = (length * ln(sets().joinToString("").length.toDouble()) / ln(2.0)).toInt()
+
+    companion object {
+        val passwordLengths = 8..64
+        val pinLengths = 4..12
+    }
 }
 
 /** Copies to the clipboard, marked sensitive so it's hidden from previews, and clears it after 60 seconds. */

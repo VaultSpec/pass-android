@@ -1,9 +1,17 @@
 package com.vaultspec.pass.ui
 
-import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,433 +21,488 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.automirrored.outlined.Notes
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Casino
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.data.Item
-import com.vaultspec.pass.data.ItemPayload
+import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
 import com.vaultspec.pass.data.PassStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-enum class Filter(val label: String) { ALL("All"), LOGINS("Logins"), NOTES("Notes"), FAVORITES("Favorites") }
+private enum class Tab(val label: String, val icon: ImageVector) {
+    VAULT("Vault", Icons.Rounded.Home), GENERATOR("Generator", Icons.Rounded.Password), SETTINGS("Settings", Icons.Rounded.Person)
+}
 
-/** Everything shown while unlocked. Wide screens show the list and the selected item side by side. */
+/** A category in the list: everything, favourites, or one item type. */
+private sealed interface Filter {
+    data object All : Filter
+    data object Favorites : Filter
+    data class OfType(val type: ItemType) : Filter
+}
+
+private enum class Layout { COMPACT, MEDIUM, EXPANDED }
+
+private val ItemType.plural get() = when (this) {
+    ItemType.IDENTITY -> "Identities"
+    ItemType.WIFI -> "Wi-Fi Networks"
+    else -> "${label}s"
+}
+
+private val NavClearance = 112.dp
+
+/**
+ * Everything shown while unlocked. Phones get a floating pill bar with a separate "+" button; tablets a vertical
+ * pill with list and detail side by side; large screens a sidebar with categories.
+ */
 @Composable
 fun VaultHome(store: PassStore) {
     val items by store.items.collectAsState()
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<Pair<Item?, ItemPayload.Kind>?>(null) }
-    var showSettings by remember { mutableStateOf(false) }
-    var showGenerator by remember { mutableStateOf(false) }
-    val selected = items.firstOrNull { it.id == selectedId }
+    var tab by rememberSaveable { mutableStateOf(Tab.VAULT) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<Pair<Item?, ItemType>?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf<Filter>(Filter.All) }
+    var search by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
 
-    when {
-        editing != null -> ItemEditScreen(store, editing!!.first, editing!!.second, onDone = { saved ->
-            saved?.let { selectedId = it.id }; editing = null
-        })
-        showSettings -> SettingsScreen(store, onBack = { showSettings = false })
-        showGenerator -> GeneratorScreen(onBack = { showGenerator = false }, onUse = null)
-        else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-            val wide = maxWidth >= 840.dp
-            val list = @Composable { modifier: Modifier ->
-                ItemList(store, items, selectedId, modifier, onSelect = { selectedId = it.id },
-                         onNew = { editing = null to it }, onSettings = { showSettings = true }, onGenerator = { showGenerator = true })
-            }
-            if (wide) {
-                Backdrop {
-                    Row(Modifier.fillMaxSize()) {
-                        list(Modifier.width(380.dp).fillMaxHeight())
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            if (selected != null) ItemDetail(store, selected, wide = true, onBack = { selectedId = null },
-                                                             onEdit = { editing = selected to selected.payload.kind })
-                            else Text("Choose an item to see its details.", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                      modifier = Modifier.align(Alignment.Center))
-                        }
-                    }
+    editing?.let { (item, type) ->
+        ItemEditScreen(store, item, type, onDone = { saved -> saved?.let { selectedId = it.id }; editing = null })
+        return
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().spotlight()) {
+        val layout = when { maxWidth >= 1000.dp -> Layout.EXPANDED; maxWidth >= 600.dp -> Layout.MEDIUM; else -> Layout.COMPACT }
+        val detailOpen = layout == Layout.COMPACT && tab == Tab.VAULT && items.any { it.id == selectedId }
+        val newItem = { tab = Tab.VAULT; creating = true }
+        val content = @Composable { modifier: Modifier ->
+            Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
+                when (tab) {
+                    Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null)
+                    Tab.SETTINGS -> SettingsScreen(store)
+                    Tab.VAULT -> VaultPane(store, items, filter, { filter = it }, search, { search = it }, listState, selectedId,
+                                           { selectedId = it }, onEdit = { editing = it to it.payload.type },
+                                           onGenerator = { tab = Tab.GENERATOR })
                 }
-            } else if (selected != null) {
-                ItemDetail(store, selected, wide = false, onBack = { selectedId = null }, onEdit = { editing = selected to selected.payload.kind })
-            } else {
-                Backdrop { list(Modifier.fillMaxSize()) }
+            }
+        }
+        when (layout) {
+            Layout.COMPACT -> Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalNavClearance provides if (detailOpen) 0.dp else NavClearance) { content(Modifier.fillMaxSize()) }
+                AnimatedVisibility(!detailOpen, Modifier.align(Alignment.BottomCenter),
+                                   enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it },
+                                   exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it }) {
+                    FloatingNav(tab, { tab = it }, newItem, Modifier.navigationBarsPadding().padding(bottom = Space.md))
+                }
+            }
+            Layout.MEDIUM -> Row(Modifier.fillMaxSize()) {
+                VerticalNav(store, tab, { tab = it }, newItem)
+                content(Modifier.weight(1f))
+            }
+            Layout.EXPANDED -> Row(Modifier.fillMaxSize()) {
+                Sidebar(store, items, tab, filter, onTab = { tab = it }, onFilter = { tab = Tab.VAULT; filter = it }, onNew = newItem)
+                content(Modifier.weight(1f))
+            }
+        }
+    }
+
+    if (creating) NewItemSheet(onDismiss = { creating = false }, onPick = { creating = false; editing = null to it })
+}
+
+// ─── Navigation ──────────────────────────────────────────────────────────────
+
+/** One circle in the nav pill: solid accent when selected. */
+@Composable
+private fun NavDot(t: Tab, selected: Boolean, onClick: () -> Unit) {
+    val p = Palette
+    Box(Modifier.size(50.dp).clip(CircleShape).background(if (selected) p.accent else p.raised).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(t.icon, t.label, tint = if (selected) p.onAccent else p.text, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** The Ember "+" disc in a dark ring, beside the nav pill. */
+@Composable
+private fun PlusButton(onClick: () -> Unit) {
+    val p = Palette
+    Box(Modifier.size(62.dp).cardShape(CircleShape).padding(6.dp)) {
+        Box(Modifier.fillMaxSize().clip(CircleShape).background(BrandGradient).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Add, "New item", tint = p.onAccent, modifier = Modifier.size(26.dp))
+        }
+    }
+}
+
+@Composable
+private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        Row(Modifier.cardShape(Pill).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tab.entries.forEach { t -> NavDot(t, t == tab) { onTab(t) } }
+        }
+        PlusButton(onNew)
+    }
+}
+
+/** Tablets: the same pill, stood on end at the left edge. */
+@Composable
+private fun VerticalNav(store: PassStore, tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
+    Column(Modifier.width(92.dp).fillMaxHeight()
+               .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+               .padding(vertical = Space.lg),
+           horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.md)) {
+        LogoCircle(44.dp)
+        Spacer(Modifier.weight(1f))
+        Column(Modifier.cardShape(Pill).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tab.entries.forEach { t -> NavDot(t, t == tab) { onTab(t) } }
+        }
+        PlusButton(onNew)
+        Spacer(Modifier.weight(1f))
+        RoundAction(Icons.Outlined.Lock, "Lock", { store.lock() }, bordered = true)
+    }
+}
+
+/** Large screens: navigation and categories in one column. */
+@Composable
+private fun Sidebar(store: PassStore, items: List<Item>, tab: Tab, filter: Filter, onTab: (Tab) -> Unit, onFilter: (Filter) -> Unit,
+                    onNew: () -> Unit) {
+    val p = Palette
+    val types = ItemType.entries.filter { t -> items.any { it.payload.type == t } }
+    Column(Modifier.width(272.dp).fillMaxHeight()
+               .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+               .padding(Space.lg)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = Space.lg), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+            LogoCircle(40.dp)
+            Column(Modifier.weight(1f)) {
+                Text("VaultSpec Pass", style = MaterialTheme.typography.titleLarge)
+                Text(store.email, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        PrimaryButton("New Item", onNew)
+        Spacer(Modifier.height(Space.lg))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Tab.entries.forEach { t ->
+                SidebarItem(t.label, t.icon, null, t == tab && (t != Tab.VAULT || filter == Filter.All)) {
+                    onTab(t); if (t == Tab.VAULT) onFilter(Filter.All)
+                }
+            }
+            Text("Categories", style = MaterialTheme.typography.titleSmall, color = p.muted,
+                 modifier = Modifier.padding(start = Space.lg, top = Space.xl, bottom = Space.sm))
+            val favorites = items.count { it.payload.favorite }
+            if (favorites > 0) SidebarItem("Favorites", Icons.Rounded.Star, favorites, tab == Tab.VAULT && filter == Filter.Favorites, Favorite) {
+                onFilter(Filter.Favorites)
+            }
+            types.forEach { t ->
+                SidebarItem(t.plural, t.icon, items.count { it.payload.type == t }, tab == Tab.VAULT && filter == Filter.OfType(t), t.tint) {
+                    onFilter(Filter.OfType(t))
+                }
+            }
+        }
+        SecondaryButton("Lock", { store.lock() }, icon = Icons.Outlined.Lock)
+    }
+}
+
+@Composable
+private fun SidebarItem(label: String, icon: ImageVector, count: Int?, selected: Boolean, tint: Color? = null, onClick: () -> Unit) {
+    val p = Palette
+    Row(Modifier.fillMaxWidth().height(46.dp).clip(Pill).then(if (selected) Modifier.background(p.accent) else Modifier)
+            .clickable(onClick = onClick).padding(horizontal = Space.lg),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        Icon(icon, null, tint = if (selected) p.onAccent else tint ?: p.text, modifier = Modifier.size(18.dp))
+        Text(label, style = MaterialTheme.typography.titleSmall, color = if (selected) p.onAccent else p.text, modifier = Modifier.weight(1f), maxLines = 1)
+        count?.let { Text("$it", style = MaterialTheme.typography.labelMedium, color = if (selected) p.onAccent else p.muted) }
+    }
+}
+
+// ─── List and detail ─────────────────────────────────────────────────────────
+
+@Composable
+private fun VaultPane(
+    store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
+    listState: LazyListState, selectedId: String?, onSelectId: (String?) -> Unit, onEdit: (Item) -> Unit, onGenerator: () -> Unit,
+) {
+    val selected = items.firstOrNull { it.id == selectedId }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 680.dp
+        val roomy = maxWidth >= 1000.dp
+        val list = @Composable { modifier: Modifier ->
+            ItemList(store, items, filter, onFilter, search, onSearch, listState, if (wide) selectedId else null, modifier,
+                     onSelect = { onSelectId(it.id) }, onGenerator = onGenerator)
+        }
+        if (wide) {
+            Row(Modifier.fillMaxSize()) {
+                list(Modifier.width(if (roomy) 420.dp else 360.dp).fillMaxHeight())
+                Box(Modifier.weight(1f).fillMaxHeight().padding(Space.md).card(Radius.large)) {
+                    if (selected != null) ItemDetail(store, selected, wide = true, onBack = { onSelectId(null) }, onEdit = { onEdit(selected) })
+                    else EmptyState(Icons.Rounded.Shield, "Nothing selected", "Pick an item to see its details.", Modifier.align(Alignment.Center))
+                }
+            }
+        } else {
+            AnimatedContent(
+                targetState = selected?.id, label = "list-detail",
+                transitionSpec = {
+                    if (targetState != null) (slideInHorizontally(tween(200)) { it / 6 } + fadeIn(tween(180))) togetherWith fadeOut(tween(120))
+                    else fadeIn(tween(180)) togetherWith (slideOutHorizontally(tween(200)) { it / 6 } + fadeOut(tween(120)))
+                },
+            ) { id ->
+                val item = id?.let { i -> items.firstOrNull { it.id == i } }
+                if (item != null) ItemDetail(store, item, wide = false, onBack = { onSelectId(null) }, onEdit = { onEdit(item) })
+                else list(Modifier.fillMaxSize())
             }
         }
     }
 }
 
 @Composable
-private fun ItemList(store: PassStore, items: List<Item>, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit,
-                     onNew: (ItemPayload.Kind) -> Unit, onSettings: () -> Unit, onGenerator: () -> Unit) {
-    var search by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(Filter.ALL) }
-    var menu by remember { mutableStateOf(false) }
-    var newMenu by remember { mutableStateOf(false) }
+private fun ItemList(
+    store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
+    listState: LazyListState, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit, onGenerator: () -> Unit,
+) {
     val syncError by store.syncError.collectAsState()
     val syncing by store.syncing.collectAsState()
     val scope = rememberCoroutineScope()
-    val visible = items.filter { item ->
-        val p = item.payload
-        val inFilter = when (filter) {
-            Filter.ALL -> true; Filter.LOGINS -> p.kind == ItemPayload.Kind.LOGIN
-            Filter.NOTES -> p.kind == ItemPayload.Kind.NOTE; Filter.FAVORITES -> p.favorite
+    val context = LocalContext.current
+    var toast by remember { mutableStateOf<String?>(null) }
+    var filtering by remember { mutableStateOf(false) }
+    LaunchedEffect(toast) { if (toast != null) { delay(1600); toast = null } }
+    val copy = { label: String, value: String -> copySensitive(context, scope, label, value); toast = "$label copied" }
+    val clearance = LocalNavClearance.current
+    val p = Palette
+
+    val sorted = items.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.payload.displayTitle })
+    val visible = sorted.filter { item ->
+        val pl = item.payload
+        val inFilter = when (val f = filter) {
+            Filter.All -> true
+            Filter.Favorites -> pl.favorite
+            is Filter.OfType -> pl.type == f.type
         }
-        inFilter && (search.isBlank() || p.displayTitle.contains(search, true) || p.username.contains(search, true) ||
-            p.urls.any { it.contains(search, true) })
+        inFilter && pl.matches(search)
+    }
+    val home = filter == Filter.All && search.isBlank()
+    val heading = when (val f = filter) {
+        Filter.All -> "Results"; Filter.Favorites -> "Favorites"; is Filter.OfType -> f.type.plural
     }
 
-    Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("VaultSpec Pass", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-                if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                IconButton(onClick = onGenerator) { Icon(Icons.Outlined.Casino, "Password generator") }
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("Settings") }, { menu = false; onSettings() }, leadingIcon = { Icon(Icons.Outlined.Settings, null) })
-                        DropdownMenuItem({ Text("Sync Now") }, { menu = false; scope.launch { store.sync() } }, leadingIcon = { Icon(Icons.Outlined.Sync, null) })
-                        DropdownMenuItem({ Text("Lock") }, { menu = false; store.lock() }, leadingIcon = { Icon(Icons.Outlined.Lock, null) })
+    Box(modifier) {
+        LazyColumn(state = listState, contentPadding = PaddingValues(start = Space.lg, end = Space.lg, bottom = clearance + Space.xl),
+                   verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+            item {
+                Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    LogoCircle(36.dp)
+                    Text("VaultSpec Pass", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    if (syncing) Box(Modifier.size(ControlSize.medium), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.text)
+                    } else RoundAction(Icons.Rounded.Sync, "Sync now", { scope.launch { store.sync() } }, bordered = true)
+                    RoundAction(Icons.Outlined.Lock, "Lock", { store.lock() }, bordered = true)
+                }
+            }
+            item {
+                if (home) HeroHeadline(Modifier.padding(top = Space.xs, bottom = Space.md))
+                else Column(Modifier.padding(top = Space.xs, bottom = Space.sm)) {
+                    Text(heading, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${visible.size} item${if (visible.size == 1) "" else "s"}", style = MaterialTheme.typography.bodyMedium, color = p.muted)
+                }
+            }
+            item { SearchPill(search, onSearch, visible.size, filterActive = filter != Filter.All) { filtering = true } }
+            if (filter != Filter.All) item {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    Row(Modifier.height(36.dp).clip(Pill).background(p.accent).clickable { onFilter(Filter.All) }.padding(start = 14.dp, end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(heading, style = MaterialTheme.typography.labelMedium, color = p.onAccent)
+                        Icon(Icons.Rounded.Close, "Clear filter", tint = p.onAccent, modifier = Modifier.size(16.dp))
                     }
                 }
             }
-            PassField(search, { search = it }, "Search", icon = Icons.Outlined.Search, imeAction = ImeAction.Search,
-                      modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(Filter.entries) { f ->
-                    FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.label) },
-                               colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Accent, selectedLabelColor = Color.White))
+            syncError?.let { message ->
+                item {
+                    Row(Modifier.fillMaxWidth().cardShape(RoundedCornerShape(Radius.medium)).padding(horizontal = Space.lg, vertical = Space.md),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                        IconDisc(Icons.Rounded.CloudOff, tint = Warning)
+                        Column(Modifier.weight(1f)) {
+                            Text("Working offline", style = MaterialTheme.typography.titleSmall)
+                            Text(message, style = MaterialTheme.typography.bodySmall, color = p.muted)
+                        }
+                    }
                 }
             }
-            syncError?.let { Text(it, color = Color(0xFFFF9F0A), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
+            if (home && items.isNotEmpty()) item {
+                PromoCard(Icons.Rounded.AutoAwesome, "Make every password unique", "Open the generator · one tap to copy", onGenerator,
+                          Modifier.padding(vertical = Space.xs))
+            }
             if (visible.isEmpty()) {
-                Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(if (search.isBlank()) Icons.Outlined.Key else Icons.Outlined.Search, null, tint = Accent, modifier = Modifier.size(44.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text(if (search.isBlank()) "Nothing Here Yet" else "No Matches", style = MaterialTheme.typography.titleLarge)
-                    Text(if (search.isBlank()) "Add a login or secure note. It's encrypted before it leaves this device." else "Try a different search.",
-                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                item {
+                    EmptyState(if (search.isBlank()) Icons.Rounded.Shield else Icons.Rounded.Search,
+                               if (search.isBlank()) "Nothing here yet" else "No matches",
+                               if (search.isBlank()) "Tap + to add a login, card, API key or note. It's encrypted on this device before it's synced."
+                               else "Try a different search.", Modifier.fillMaxWidth().padding(top = Space.lg))
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                           verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(visible, key = { it.id }) { item -> ItemRow(item, item.id == selectedId) { onSelect(item) } }
+                val favorites = visible.filter { it.payload.favorite }
+                if (home && favorites.isNotEmpty()) {
+                    item(key = "h-fav") {
+                        SectionTitle("Favorites", Modifier.padding(top = Space.sm), action = if (favorites.size > 3) "See All" else null,
+                                     onAction = { onFilter(Filter.Favorites) })
+                    }
+                    items(favorites.take(3), key = { "fav-${it.id}" }) { item ->
+                        ItemCard(item, item.id == selectedId, onCopy = copy) { onSelect(item) }
+                    }
+                }
+                item(key = "h-all") {
+                    SectionTitle(if (home) "All Items" else "Items", Modifier.padding(top = Space.sm), action = "${visible.size}")
+                }
+                items(visible, key = { "all-${it.id}" }) { item ->
+                    ItemCard(item, item.id == selectedId, onCopy = copy) { onSelect(item) }
                 }
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)) {
-            ExtendedFloatingActionButton(onClick = { newMenu = true }, containerColor = Accent, contentColor = Color.White,
-                                         icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New") })
-            DropdownMenu(newMenu, { newMenu = false }) {
-                DropdownMenuItem({ Text("Login") }, { newMenu = false; onNew(ItemPayload.Kind.LOGIN) }, leadingIcon = { Icon(Icons.Outlined.Key, null) })
-                DropdownMenuItem({ Text("Secure Note") }, { newMenu = false; onNew(ItemPayload.Kind.NOTE) },
-                                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Notes, null) })
-            }
+        PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).padding(bottom = clearance + Space.lg))
+    }
+
+    if (filtering) FilterSheet(items, filter, { onFilter(it); filtering = false }, { filtering = false })
+}
+
+@Composable
+private fun SearchPill(value: String, onChange: (String) -> Unit, results: Int, filterActive: Boolean, onFilter: () -> Unit) {
+    val p = Palette
+    var focused by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().height(ControlSize.large).cardShape(Pill)
+            .then(if (focused) Modifier.border(1.5.dp, p.accent, Pill) else Modifier)
+            .padding(start = 18.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Search, null, tint = p.text, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(Space.md))
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) Text("Search", style = MaterialTheme.typography.bodyLarge, color = p.muted)
+            BasicTextField(value, onChange, singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.text),
+                           cursorBrush = SolidColor(p.accent), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                           modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused })
+        }
+        if (value.isNotEmpty()) {
+            Kbd("$results")
+            RoundAction(Icons.Rounded.Close, "Clear search", { onChange("") })
+        }
+        Box(Modifier.size(ControlSize.medium).clip(CircleShape).background(if (filterActive) p.accent else p.raised).clickable(onClick = onFilter),
+            contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Tune, "Filter", tint = if (filterActive) p.onAccent else p.text, modifier = Modifier.size(20.dp))
         }
     }
 }
 
+/** One item as its own pill card: disc icon, title, subtitle and quick-copy actions. */
 @Composable
-private fun ItemRow(item: Item, selected: Boolean, onClick: () -> Unit) {
-    val p = item.payload
-    Row(Modifier.fillMaxWidth().glass(20.dp, selected).clickable(onClick = onClick).padding(12.dp),
+private fun ItemCard(item: Item, selected: Boolean, onCopy: (String, String) -> Unit, onClick: () -> Unit) {
+    val p = Palette
+    val pl = item.payload
+    val code = remember(pl) { pl.oneTimeSetup?.let(OneTimeCode::parse) }
+    val secret = pl.primarySecret
+    Row(Modifier.fillMaxWidth().card(Radius.medium, selected).clickable(onClick = onClick).padding(start = 14.dp, end = Space.sm, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (p.kind == ItemPayload.Kind.NOTE) {
-            Box(Modifier.size(42.dp).background(Color(0xFFFFC53D), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Outlined.Notes, null, tint = Color.White)
-            }
-        } else Monogram(p.displayTitle)
+        ItemIcon(pl, 48.dp)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(p.displayTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (p.favorite) Icon(Icons.Rounded.Star, null, tint = Color(0xFFFFD60A), modifier = Modifier.padding(start = 6.dp).size(14.dp))
+                Text(pl.displayTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                     modifier = Modifier.weight(1f, fill = false))
+                if (pl.favorite) Icon(Icons.Rounded.Star, null, tint = Favorite, modifier = Modifier.padding(start = 6.dp).size(14.dp))
             }
-            if (p.subtitle.isNotBlank()) Text(p.subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                                              overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(pl.subtitle.ifBlank { pl.type.label }, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                 overflow = TextOverflow.Ellipsis, color = p.muted)
         }
+        if (code != null) RoundAction(Icons.Rounded.Schedule, "Copy one-time code", { onCopy("One-time code", code.code()) }, tint = p.text)
+        if (secret != null) RoundAction(Icons.Rounded.ContentCopy, "Copy ${secret.first.label}", { onCopy(secret.first.label, secret.second) }, tint = p.text)
     }
 }
 
 @Composable
-private fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, onEdit: () -> Unit) {
-    val p = item.payload
-    val vaults by store.vaults.collectAsState()
-    val vault = vaults.firstOrNull { it.id == item.vaultId }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var revealed by remember(item.id) { mutableStateOf(false) }
-    var toast by remember { mutableStateOf<String?>(null) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
-    if (!wide) BackHandler(onBack = onBack)
-    val copy = { label: String, value: String -> copySensitive(context, scope, label, value); toast = "$label copied" }
-    LaunchedEffect(toast) { if (toast != null) { delay(1600); toast = null } }
-
-    val body = @Composable {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                   horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (!wide) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-                    Spacer(Modifier.weight(1f))
-                    if (vault?.canEdit == true) TextButton(onClick = onEdit) { Text("Edit") }
-                }
-                Column(Modifier.widthIn(max = 640.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (p.kind == ItemPayload.Kind.NOTE) {
-                        Box(Modifier.size(72.dp).background(Color(0xFFFFC53D), RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Outlined.Notes, null, tint = Color.White, modifier = Modifier.size(32.dp))
-                        }
-                    } else Monogram(p.displayTitle, 72.dp)
-                    Text(p.displayTitle, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                    vault?.let { Text(it.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    if (p.username.isNotBlank()) Field("Username", p.username, Icons.Outlined.Person, onCopy = { copy("Username", p.username) })
-                    if (p.password.isNotBlank()) Field("Password", if (revealed) p.password else "•".repeat(12), Icons.Outlined.Key,
-                                                       monospace = revealed, onCopy = { copy("Password", p.password) }) {
-                        IconButton(onClick = { revealed = !revealed }) {
-                            Icon(if (revealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (revealed) "Hide" else "Show")
-                        }
-                    }
-                    OneTimeCode.parse(p.totp)?.let { code ->
-                        val current = code.code(now)
-                        Field("One-Time Code", OneTimeCode.formatted(current), Icons.Outlined.Schedule, monospace = true,
-                              onCopy = { copy("Code", current) }) {
-                            Text("${code.secondsRemaining(now)}s", style = MaterialTheme.typography.labelMedium,
-                                 color = if (code.secondsRemaining(now) <= 5) Color(0xFFFF453A) else Accent)
-                        }
-                    }
-                    p.urls.forEach { url ->
-                        Field("Website", url, Icons.Outlined.Public, onCopy = { copy("Website", url) }) {
-                            IconButton(onClick = {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if ("://" in url) url else "https://$url"))) }
-                            }) { Icon(Icons.Outlined.OpenInNew, "Open") }
-                        }
-                    }
-                    if (p.notes.isNotBlank()) {
-                        Column(Modifier.fillMaxWidth().glass().padding(18.dp)) {
-                            Text("Notes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(p.notes, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-            }
-            toast?.let {
-                Text(it, color = Color.White, modifier = Modifier.align(Alignment.BottomCenter).padding(32.dp)
-                    .background(Color.Black.copy(alpha = 0.75f), CircleShape).padding(horizontal = 18.dp, vertical = 10.dp))
+private fun FilterSheet(items: List<Item>, filter: Filter, onPick: (Filter) -> Unit, onDismiss: () -> Unit) {
+    val p = Palette
+    val types = ItemType.entries.filter { t -> items.any { it.payload.type == t } }
+    val check = @Composable { on: Boolean -> if (on) Icon(Icons.Rounded.Check, "Selected", tint = p.text) }
+    PassSheet(onDismiss, "Filter", "Show one kind of item.") {
+        SheetRow("All Items", "${items.size}", { onPick(Filter.All) }, { check(filter == Filter.All) }) { IconDisc(Icons.Rounded.Apps, size = 44.dp) }
+        val favorites = items.count { it.payload.favorite }
+        if (favorites > 0) SheetRow("Favorites", "$favorites", { onPick(Filter.Favorites) }, { check(filter == Filter.Favorites) }) {
+            IconDisc(Icons.Rounded.Star, tint = Favorite, size = 44.dp)
+        }
+        types.forEach { t ->
+            SheetRow(t.plural, "${items.count { it.payload.type == t }}", { onPick(Filter.OfType(t)) }, { check(filter == Filter.OfType(t)) }) {
+                TypeTile(t, 44.dp)
             }
         }
     }
-    if (wide) body() else Backdrop { body() }
 }
 
+/** The "what are you adding?" sheet: every item type, grouped, with a line about what it holds. */
 @Composable
-private fun Field(label: String, value: String, icon: ImageVector, monospace: Boolean = false, onCopy: () -> Unit,
-                  accessory: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().glass().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.bodyLarge, fontFamily = if (monospace) FontFamily.Monospace else null, maxLines = 2)
-        }
-        accessory()
-        IconButton(onClick = onCopy) { Icon(Icons.Outlined.ContentCopy, "Copy $label") }
-    }
-}
-
-@Composable
-private fun ItemEditScreen(store: PassStore, item: Item?, kind: ItemPayload.Kind, onDone: (Item?) -> Unit) {
-    val base = item?.payload ?: ItemPayload.new(kind)
-    val vaults by store.vaults.collectAsState()
-    var title by remember { mutableStateOf(base.title) }
-    var username by remember { mutableStateOf(base.username) }
-    var password by remember { mutableStateOf(base.password) }
-    var urls by remember { mutableStateOf(base.urls.joinToString("\n")) }
-    var totp by remember { mutableStateOf(base.totp) }
-    var notes by remember { mutableStateOf(base.notes) }
-    var favorite by remember { mutableStateOf(base.favorite) }
-    var vaultId by remember { mutableStateOf(item?.vaultId ?: vaults.firstOrNull { it.canEdit }?.id ?: "") }
-    var generating by remember { mutableStateOf(false) }
-    var working by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val titleFocus = remember { FocusRequester() }
-    BackHandler { onDone(null) }
-    LaunchedEffect(Unit) { if (item == null) runCatching { titleFocus.requestFocus() } }
-
-    if (generating) { GeneratorScreen(onBack = { generating = false }, onUse = { password = it; generating = false }); return }
-
-    FormPage {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onDone(null) }) { Text("Cancel") }
-            Text(if (item == null) (if (kind == ItemPayload.Kind.LOGIN) "New Login" else "New Secure Note") else "Edit",
-                 style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            TextButton(enabled = !working && (title.isNotBlank() || urls.isNotBlank()), onClick = {
-                working = true; error = null
-                scope.launch {
-                    runCatching {
-                        store.save(base.with(title, username, password, urls.lines(), totp, notes, favorite), item, vaultId)
-                    }.onSuccess { onDone(it) }.onFailure { error = it.message }
-                    working = false
-                }
-            }) { Text("Save") }
-        }
-        PassField(title, { title = it }, if (kind == ItemPayload.Kind.LOGIN) "Title (e.g. GitHub)" else "Title",
-                  modifier = Modifier.focusRequester(titleFocus))
-        if (kind == ItemPayload.Kind.LOGIN) {
-            PassField(username, { username = it }, "Username or email", icon = Icons.Outlined.Person, keyboard = KeyboardType.Email)
-            PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true)
-            if (password.isNotEmpty()) StrengthMeter(password)
-            TextButton(onClick = { generating = true }) { Icon(Icons.Outlined.Casino, null); Text("  Generate Password") }
-            PassField(urls, { urls = it }, "Websites (one per line)", icon = Icons.Outlined.Public, keyboard = KeyboardType.Uri,
-                      singleLine = false)
-            PassField(totp, { totp = it }, "One-time code setup key or otpauth:// link", icon = Icons.Outlined.Schedule, monospace = true)
-            if (totp.isNotBlank() && OneTimeCode.parse(totp) == null) ErrorText("That isn't a valid setup key.")
-        }
-        PassField(notes, { notes = it }, "Notes", singleLine = false, imeAction = ImeAction.Default)
-        Row(Modifier.fillMaxWidth().glass(20.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Star, null); Text("  Favorite", Modifier.weight(1f)); Switch(favorite, { favorite = it })
-        }
-        if (item == null && vaults.count { it.canEdit } > 1) {
-            Text("Save in", style = MaterialTheme.typography.labelMedium, modifier = Modifier.fillMaxWidth())
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(vaults.filter { it.canEdit }) { v ->
-                    FilterChip(selected = v.id == vaultId, onClick = { vaultId = v.id }, label = { Text(v.name) })
-                }
-            }
-        }
-        ErrorText(error)
-        if (item != null) TextButton(onClick = { confirmDelete = true }) {
-            Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error)
-            Text("  Delete Item", color = MaterialTheme.colorScheme.error)
+private fun NewItemSheet(onDismiss: () -> Unit, onPick: (ItemType) -> Unit) {
+    PassSheet(onDismiss, "New item", "Choose what you're saving. Any item can hold extra fields and sections.") {
+        newItemGroups.forEach { (group, types) ->
+            SheetHeading(group)
+            types.forEach { type -> SheetRow(type.label, type.blurb, { onPick(type) }) { TypeTile(type, 44.dp) } }
         }
     }
-    if (confirmDelete && item != null) {
-        ConfirmDialog("Delete ${base.displayTitle}?", "It's removed from every device that can see this vault.", "Delete",
-                      onConfirm = { scope.launch { runCatching { store.delete(item) }.onSuccess { onDone(null) }.onFailure { error = it.message } } },
-                      onDismiss = { confirmDelete = false })
-    }
-}
-
-@Composable
-fun GeneratorScreen(onBack: () -> Unit, onUse: ((String) -> Unit)?) {
-    var config by remember { mutableStateOf(PasswordGenerator()) }
-    var password by remember { mutableStateOf(config.generate()) }
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    BackHandler(onBack = onBack)
-    LaunchedEffect(config) { password = config.generate() }
-    FormPage {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("Close") }
-            Text("Generator", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            if (onUse != null) TextButton(onClick = { onUse(password) }) { Text("Use") } else Spacer(Modifier.width(64.dp))
-        }
-        Text(password, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
-             modifier = Modifier.fillMaxWidth().glass(24.dp).padding(22.dp))
-        StrengthMeter(password)
-        Text("${config.entropy} bits of entropy", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SecondaryButton("Regenerate", { password = config.generate() }, Modifier.weight(1f))
-            SecondaryButton("Copy", { copySensitive(context, scope, "Password", password) }, Modifier.weight(1f))
-        }
-        Column(Modifier.fillMaxWidth().glass(22.dp).padding(16.dp)) {
-            Text("Length ${config.length}", style = MaterialTheme.typography.bodyLarge)
-            Slider(config.length.toFloat(), { config = config.copy(length = it.toInt()) }, valueRange = 8f..64f)
-            Toggle("Uppercase", config.uppercase) { config = config.copy(uppercase = it) }
-            Toggle("Numbers", config.digits) { config = config.copy(digits = it) }
-            Toggle("Symbols", config.symbols) { config = config.copy(symbols = it) }
-            Toggle("Avoid look-alikes (0 O 1 l I)", config.avoidAmbiguous) { config = config.copy(avoidAmbiguous = it) }
-        }
-    }
-}
-
-@Composable
-fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Switch(value, onChange)
-    }
-}
-
-@Composable
-fun ConfirmDialog(title: String, message: String, action: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(message) },
-                confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
-                dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }

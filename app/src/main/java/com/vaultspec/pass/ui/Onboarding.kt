@@ -4,8 +4,13 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,10 +20,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
@@ -26,10 +39,12 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Support
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material.icons.rounded.Api
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,48 +59,80 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.vaultspec.pass.data.PassStore
 import kotlinx.coroutines.launch
 import javax.crypto.Cipher
 
-/** Centred, scrollable column with a readable maximum width. */
+/** A scrollable form with a readable maximum width, optionally with a back control above it. */
 @Composable
-fun FormPage(content: @Composable () -> Unit) {
-    Backdrop {
-        Column(
-            Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-        ) {
-            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                   verticalArrangement = Arrangement.spacedBy(18.dp)) { content() }
+fun FormPage(onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize().spotlight().safeDrawingPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Space.xl, vertical = Space.lg),
+               horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+                onBack?.let { RoundAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", it, bordered = true) }
+                content()
+            }
         }
     }
 }
 
 @Composable
-private fun Heading(title: String, subtitle: String? = null, icon: @Composable () -> Unit = {}) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        icon()
-        Text(title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-        subtitle?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+private fun Heading(title: String, subtitle: String? = null, icon: (@Composable () -> Unit)? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.sm), modifier = Modifier.padding(bottom = Space.sm)) {
+        icon?.let { it(); Spacer(Modifier.height(Space.sm)) }
+        Text(title, style = MaterialTheme.typography.displaySmall)
+        subtitle?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Palette.muted) }
+    }
+}
+
+/** A lit disc around an icon, at the top of a form. */
+@Composable
+private fun HeadingIcon(icon: ImageVector) {
+    Box(Modifier.size(64.dp).clip(CircleShape).background(litFace()).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = Palette.text, modifier = Modifier.size(28.dp))
+    }
+}
+
+@Composable
+private fun Feature(icon: ImageVector, title: String, detail: String) {
+    val p = Palette
+    Row(Modifier.fillMaxWidth().cardShape(RoundedCornerShape(Radius.medium)).padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(p.well).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = p.text, modifier = Modifier.size(20.dp))
+        }
+        Column {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = p.muted)
         }
     }
 }
 
 @Composable
 fun WelcomeScreen(onCreate: () -> Unit, onSignIn: () -> Unit) = FormPage {
-    LogoMark(96.dp, MaterialTheme.colorScheme.onBackground)
-    Heading("VaultSpec Pass", "Every password, end-to-end encrypted with post-quantum keys. Only you can open your vault.")
-    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        LogoCircle(40.dp)
+        Text("VaultSpec Pass", style = MaterialTheme.typography.titleLarge)
+    }
+    HeroHeadline(Modifier.padding(vertical = Space.sm), style = MaterialTheme.typography.displayLarge)
+    Text("Logins, one-time codes, cards, API keys and notes, end-to-end encrypted. Only you can open your vault.",
+         style = MaterialTheme.typography.bodyLarge, color = Palette.muted)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Feature(Icons.Rounded.Shield, "End-to-end encrypted", "Sealed on this device before anything is synced")
+        Feature(Icons.Rounded.Devices, "Post-quantum keys", "Vault keys use X-Wing (ML-KEM-768 + X25519)")
+    }
+    Spacer(Modifier.height(Space.xs))
     PrimaryButton("Create Account", onCreate)
     SecondaryButton("Sign In", onSignIn)
 }
@@ -108,15 +155,15 @@ fun SignUpScreen(store: PassStore, onBack: () -> Unit) {
             }
         }
     }
-    FormPage {
-        Heading("Create Your Account", "Your password encrypts your vault on this device. VaultSpec never sees it and can't reset it.")
+    FormPage(onBack) {
+        Heading("Create your account", "Your password encrypts your vault on this device. VaultSpec never sees it and can't reset it.")
         PassField(email, { email = it }, "Email", icon = Icons.Outlined.Email, keyboard = KeyboardType.Email)
         PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true)
         PassField(confirmation, { confirmation = it }, "Confirm password", icon = Icons.Outlined.Shield, secret = true,
                   imeAction = ImeAction.Go, onDone = { submit() })
         StrengthMeter(password)
         Text("At least ${PassStore.MIN_PASSWORD} characters. A few unrelated words make a strong, memorable password.",
-             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+             style = MaterialTheme.typography.bodySmall, color = Palette.muted)
         ErrorText(error)
         PrimaryButton("Continue", { submit() }, working = working, workingText = "Creating your keys…",
                       enabled = email.isNotBlank() && password.isNotEmpty())
@@ -132,33 +179,45 @@ fun RecoveryKitScreen(store: PassStore) {
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val p = Palette
     BackHandler { store.cancelSignUp() }
     FormPage {
-        Heading("Save Your Recovery Key",
+        Heading("Save your recovery key",
                 "If you forget your password, this key and access to ${store.email} are the only way back in. VaultSpec can't recover your vault for you.") {
-            Icon(Icons.Outlined.Support, null, tint = Accent, modifier = Modifier.size(44.dp))
+            HeadingIcon(Icons.Outlined.Support)
         }
-        Text(key, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
-             modifier = Modifier.fillMaxWidth().glass(24.dp).padding(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = { copySensitive(context, scope, "Recovery key", key) }) { Text("Copy") }
-            TextButton(onClick = {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, "VaultSpec Pass recovery key for ${store.email}\n$key")
-                context.startActivity(Intent.createChooser(send, "Save recovery key"))
-            }) { Text("Save or Print") }
+        Column(Modifier.fillMaxWidth().card(Radius.large).padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+            Text("Recovery key", style = MaterialTheme.typography.labelMedium, color = p.muted)
+            Text(key, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp))
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                PillAction("Copy", Icons.Outlined.ContentCopy, Modifier.weight(1f)) { copySensitive(context, scope, "Recovery key", key) }
+                PillAction("Save or Print", Icons.Rounded.IosShare, Modifier.weight(1f)) {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, "VaultSpec Pass recovery key for ${store.email}\n$key")
+                    context.startActivity(Intent.createChooser(send, "Save recovery key"))
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth().glass(20.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("I've stored my recovery key somewhere safe, away from this device.", Modifier.weight(1f),
-                 style = MaterialTheme.typography.bodyMedium)
-            Switch(saved, { saved = it })
+        Column(Modifier.fillMaxWidth().card()) {
+            Toggle("I've stored it somewhere safe, away from this device", saved) { saved = it }
         }
         ErrorText(error)
         PrimaryButton("Create Account", {
             working = true; error = null
             scope.launch { runCatching { store.finishSignUp() }.onFailure { error = it.message }; working = false }
         }, working = working, enabled = saved)
-        TextButton(onClick = { store.cancelSignUp() }) { Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        TextButton(onClick = { store.cancelSignUp() }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel", color = p.muted) }
+    }
+}
+
+@Composable
+private fun PillAction(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    val p = Palette
+    Row(modifier.height(ControlSize.medium).clip(Pill).background(p.raised).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center) {
+        Icon(icon, null, tint = p.text, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(Space.sm))
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -170,6 +229,7 @@ fun VerifyEmailScreen(store: PassStore, email: String) {
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
+    val p = Palette
     fun submit(value: String) {
         if (value.length != 6 || working) return
         working = true; error = null
@@ -177,22 +237,22 @@ fun VerifyEmailScreen(store: PassStore, email: String) {
     }
     BackHandler { store.cancelSignUp() }
     FormPage {
-        Heading("Check Your Email", "Enter the 6-digit code we sent to $email.") {
-            Icon(Icons.Outlined.MarkEmailUnread, null, tint = Accent, modifier = Modifier.size(44.dp))
+        Heading("Check your email", "Enter the 6-digit code we sent to $email.") { HeadingIcon(Icons.Outlined.MarkEmailUnread) }
+        Box {
+            PassField(code, { value ->
+                code = value.filter(Char::isDigit).take(6)
+                if (code.length == 6) submit(code)
+            }, "Verification code", keyboard = KeyboardType.NumberPassword, imeAction = ImeAction.Done, onDone = { submit(code) },
+                      monospace = true, modifier = Modifier.focusRequester(focus))
         }
-        PassField(code, { value ->
-            code = value.filter(Char::isDigit).take(6)
-            if (code.length == 6) submit(code)
-        }, "6-digit code", keyboard = KeyboardType.NumberPassword, imeAction = ImeAction.Done, onDone = { submit(code) },
-                  monospace = true, modifier = Modifier.focusRequester(focus))
         ErrorText(error)
-        notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.muted) }
         PrimaryButton("Verify", { submit(code) }, working = working, enabled = code.length == 6)
-        Row {
+        Row(Modifier.align(Alignment.CenterHorizontally)) {
             TextButton(onClick = {
                 scope.launch { runCatching { store.resendCode() }.onSuccess { notice = "A new code is on its way." }.onFailure { error = it.message } }
-            }) { Text("Send a New Code") }
-            TextButton(onClick = { store.cancelSignUp() }) { Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }) { Text("Send a new code") }
+            TextButton(onClick = { store.cancelSignUp() }) { Text("Cancel", color = p.muted) }
         }
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -212,9 +272,8 @@ fun SignInScreen(store: PassStore, onBack: () -> Unit) {
             scope.launch { runCatching { store.signIn(email, password) }.onFailure { error = it.message }; working = false }
         }
     }
-    FormPage {
-        LogoMark(64.dp, MaterialTheme.colorScheme.onBackground)
-        Heading("Sign In")
+    FormPage(onBack) {
+        Heading("Sign in", "Use the email and password for your VaultSpec account.")
         PassField(email, { email = it }, "Email", icon = Icons.Outlined.Email, keyboard = KeyboardType.Email)
         PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go,
                   onDone = { submit() })
@@ -232,6 +291,7 @@ fun LockScreen(store: PassStore) {
     var confirmSignOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as FragmentActivity
+    val p = Palette
     val unlock = {
         if (!working && password.isNotEmpty()) {
             working = true; error = null
@@ -247,20 +307,32 @@ fun LockScreen(store: PassStore) {
         }
     }
     FormPage {
-        LogoMark(88.dp, MaterialTheme.colorScheme.onBackground)
-        Heading("VaultSpec Pass", store.email)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PassField(password, { password = it }, "Password", icon = Icons.Outlined.Lock, secret = true, imeAction = ImeAction.Go,
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+            LogoCircle(40.dp)
+            Text("VaultSpec Pass", style = MaterialTheme.typography.titleLarge)
+        }
+        Column(Modifier.padding(vertical = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                Text("Welcome", style = MaterialTheme.typography.displayMedium)
+                IconChip(Icons.Rounded.Lock, width = 56.dp, height = 42.dp)
+            }
+            Text("back", style = MaterialTheme.typography.displayMedium, color = if (p.dark) Color(0xFFD4D4D8) else Color(0xFF52525B))
+            Tag(store.email, icon = Icons.Outlined.Lock)
+        }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go,
                       onDone = { unlock() }, modifier = Modifier.weight(1f))
             if (store.biometricsEnabled) {
-                FilledTonalIconButton(onClick = { biometric() }, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Outlined.Fingerprint, "Unlock with fingerprint or face")
+                Box(Modifier.size(ControlSize.large).cardShape(CircleShape).clickable { biometric() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Fingerprint, "Unlock with fingerprint or face", tint = p.text, modifier = Modifier.size(24.dp))
                 }
             }
         }
         ErrorText(error)
         PrimaryButton("Unlock", { unlock() }, working = working, workingText = "Unlocking…", enabled = password.isNotEmpty())
-        TextButton(onClick = { confirmSignOut = true }) { Text("Not you? Sign out", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        TextButton(onClick = { confirmSignOut = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text("Not you? Sign out", color = p.muted, textAlign = TextAlign.Center)
+        }
     }
     if (confirmSignOut) {
         ConfirmDialog("Sign out of VaultSpec Pass?", "Your vault stays in your account. You'll need your password to sign in again.",
