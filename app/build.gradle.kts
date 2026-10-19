@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -23,7 +25,11 @@ android {
 
     buildTypes {
         debug {
-            val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: "http://10.0.2.2:8000"
+            // A real phone can't see 10.0.2.2: put api.base.url=http://<mac-ip>:8000 in local.properties
+            val localApiBaseUrl = rootProject.file("local.properties").takeIf { it.exists() }
+                ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
+                ?.getProperty("api.base.url")
+            val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: localApiBaseUrl ?: "http://10.0.2.2:8000"
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         }
         release {
