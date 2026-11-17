@@ -130,8 +130,10 @@ fun WelcomeScreen(onCreate: () -> Unit, onSignIn: () -> Unit) = FormPage {
         Feature(Icons.Rounded.Devices, "Post-quantum keys", "Vault keys use X-Wing (ML-KEM-768 + X25519)")
     }
     Spacer(Modifier.height(Space.xs))
-    PrimaryButton("Create Account", onCreate)
-    SecondaryButton("Sign In", onSignIn)
+    PrimaryButton("Sign In", onSignIn)
+    SecondaryButton("Create Account", onCreate)
+    Text("Use your VaultSpec account, the same one as VaultSpec Authenticator.",
+         style = MaterialTheme.typography.bodySmall, color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -147,13 +149,13 @@ fun SignUpScreen(store: PassStore, onBack: () -> Unit) {
         if (!working && email.isNotBlank() && password.isNotEmpty()) {
             working = true; error = null
             scope.launch {
-                runCatching { store.beginSignUp(email, password, confirmation) }.onFailure { error = it.message }
+                runCatching { store.signUp(email, password, confirmation) }.onFailure { error = it.message }
                 working = false
             }
         }
     }
     FormPage(onBack) {
-        Heading("Create your account", "Your password encrypts your vault on this device. VaultSpec never sees it and can't reset it.")
+        Heading("Create your account", "One VaultSpec account for Pass and Authenticator. Its password also unlocks your vault, which is encrypted on this device.")
         PassField(email, { email = it }, "Email", icon = Icons.Outlined.Email, keyboard = KeyboardType.Email)
         PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true)
         PassField(confirmation, { confirmation = it }, "Confirm password", icon = Icons.Outlined.Shield, secret = true,
@@ -162,7 +164,7 @@ fun SignUpScreen(store: PassStore, onBack: () -> Unit) {
         Text("At least ${PassStore.MIN_PASSWORD} characters. A few unrelated words make a strong, memorable password.",
              style = MaterialTheme.typography.bodySmall, color = Palette.muted)
         ErrorText(error)
-        PrimaryButton("Continue", { submit() }, working = working, workingText = "Creating your keys…",
+        PrimaryButton("Continue", { submit() }, working = working, workingText = "Creating your account…",
                       enabled = email.isNotBlank() && password.isNotEmpty())
     }
 }
@@ -180,7 +182,7 @@ fun RecoveryKitScreen(store: PassStore) {
     BackHandler { store.cancelSignUp() }
     FormPage {
         Heading("Save your recovery key",
-                "If you forget your password, this key and access to ${store.email} are the only way back in. VaultSpec can't recover your vault for you.") {
+                "Your vault is encrypted with your password. If it's ever reset and you've forgotten the old one, this key is the only way back in. VaultSpec can't recover your vault for you.") {
             HeadingIcon(Icons.Outlined.Support)
         }
         Column(Modifier.fillMaxWidth().card(Radius.large).padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
@@ -199,7 +201,7 @@ fun RecoveryKitScreen(store: PassStore) {
             Toggle("I've stored it somewhere safe, away from this device", saved) { saved = it }
         }
         ErrorText(error)
-        PrimaryButton("Create Account", {
+        PrimaryButton("Set Up Pass", {
             working = true; error = null
             scope.launch { runCatching { store.finishSignUp() }.onFailure { error = it.message }; working = false }
         }, working = working, enabled = saved)
@@ -270,12 +272,12 @@ fun SignInScreen(store: PassStore, onBack: () -> Unit) {
         }
     }
     FormPage(onBack) {
-        Heading("Sign in", "Use the email and password for your VaultSpec account.")
+        Heading("Sign in", "Use your VaultSpec account, the same one as VaultSpec Authenticator. We'll email you a code.")
         PassField(email, { email = it }, "Email", icon = Icons.Outlined.Email, keyboard = KeyboardType.Email)
-        PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go,
+        PassField(password, { password = it }, "Account password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go,
                   onDone = { submit() })
         ErrorText(error)
-        PrimaryButton("Sign In", { submit() }, working = working, workingText = "Unlocking…",
+        PrimaryButton("Continue", { submit() }, working = working, workingText = "Checking…",
                       enabled = email.isNotBlank() && password.isNotEmpty())
     }
 }
@@ -317,8 +319,8 @@ fun LockScreen(store: PassStore) {
             Tag(store.email, icon = Icons.Outlined.Lock)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-            PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go,
-                      onDone = { unlock() }, modifier = Modifier.weight(1f))
+            PassField(password, { password = it }, if (store.usesSecondPassword) "Second password" else "Account password",
+                      icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go, onDone = { unlock() }, modifier = Modifier.weight(1f))
             if (store.biometricsEnabled) {
                 Box(Modifier.size(ControlSize.large).cardShape(CircleShape).clickable { biometric() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Fingerprint, "Unlock with fingerprint or face", tint = p.text, modifier = Modifier.size(24.dp))
@@ -336,6 +338,39 @@ fun LockScreen(store: PassStore) {
                       "Sign Out", onConfirm = { scope.launch { store.signOut() } }, onDismiss = { confirmSignOut = false })
     }
     LaunchedEffect(Unit) { if (store.biometricsEnabled) biometric() }
+}
+
+/** After signing in: the second password, or the account password from before a reset. */
+@Composable
+fun UnlockPasswordScreen(store: PassStore, previous: Boolean) {
+    var password by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    BackHandler { store.cancelSignUp() }
+    val submit = {
+        if (!working && password.isNotEmpty()) {
+            working = true; error = null
+            scope.launch { runCatching { store.unlockSignedIn(password) }.onFailure { error = it.message; password = "" }; working = false }
+        }
+    }
+    FormPage {
+        if (previous) {
+            Heading("Enter your previous password",
+                    "Your account password was changed by email, but your vault is still sealed with the old one. Enter it once and Pass will switch to your new password.") {
+                HeadingIcon(Icons.Outlined.Key)
+            }
+        } else {
+            Heading("Enter your second password", "Extra security is on: a second password, separate from your account password, unlocks your vault.") {
+                HeadingIcon(Icons.Outlined.Shield)
+            }
+        }
+        PassField(password, { password = it }, if (previous) "Previous account password" else "Second password", icon = Icons.Outlined.Key,
+                  secret = true, imeAction = ImeAction.Go, onDone = { submit() })
+        ErrorText(error)
+        PrimaryButton("Unlock", { submit() }, working = working, workingText = "Unlocking…", enabled = password.isNotEmpty())
+        TextButton(onClick = { store.cancelSignUp() }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel", color = Palette.muted) }
+    }
 }
 
 fun canUseBiometrics(activity: FragmentActivity) =

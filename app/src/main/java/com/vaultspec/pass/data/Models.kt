@@ -11,9 +11,6 @@ import kotlin.math.pow
 // ─── API bodies (FE/spec/api.md) ─────────────────────────────────────────────
 
 @Serializable
-data class Prelogin(val kdf: VSP.KdfParams, val salt: String)
-
-@Serializable
 data class AccountKeys(
     val user_id: String,
     val email: String,
@@ -23,13 +20,25 @@ data class AccountKeys(
     val account_key_password: VSP.Envelope,
     val private_keys: VSP.Envelope,
     val key_version: Int,
-)
+    /** "account": the VaultSpec account password unlocks the vault. "second_password": a separate one does. */
+    val unlock_mode: String = "account",
+) {
+    val usesSecondPassword get() = unlock_mode == "second_password"
+}
 
 @Serializable
 data class SessionResponse(val access_token: String, val refresh_token: String, val account: AccountKeys)
 
 @Serializable
 data class Tokens(val access_token: String, val refresh_token: String)
+
+/** A VaultSpec Cloud sign-in (email + account password + emailed code). */
+@Serializable
+data class CloudTokens(val accessToken: String, val refreshToken: String, val email: String? = null)
+
+/** Pass's answer to a Cloud sign-in: a session, or "setup_required" the first time this account uses Pass. */
+@Serializable
+data class CloudSignIn(val status: String, val email: String, val session: SessionResponse? = null)
 
 @Serializable
 data class RemoteVault(

@@ -2,7 +2,8 @@ package com.vaultspec.pass.net
 
 import com.vaultspec.pass.BuildConfig
 import com.vaultspec.pass.crypto.VSP
-import com.vaultspec.pass.data.Prelogin
+import com.vaultspec.pass.data.CloudSignIn
+import com.vaultspec.pass.data.CloudTokens
 import com.vaultspec.pass.data.RemoteItem
 import com.vaultspec.pass.data.SessionResponse
 import com.vaultspec.pass.data.SyncResult
@@ -24,9 +25,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Client for the VaultSpec Pass API (FE/spec/api.md). Refreshes the access token once on 401. */
+/**
+ * Client for the VaultSpec Pass API (FE/spec/api.md), plus the few VaultSpec Cloud calls Pass needs
+ * (accounts live there). Refreshes the Pass access token once on 401.
+ */
 class ApiClient(
     private val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/'),
+    private val cloudBaseUrl: String = BuildConfig.CLOUD_BASE_URL.trimEnd('/'),
     private val onRefreshTokenChange: (String?) -> Unit,
 ) {
     class ApiException(val status: Int, val code: String, message: String, val currentVersion: Int? = null) : Exception(message) {
@@ -62,33 +67,62 @@ class ApiClient(
         onRefreshTokenChange(token)
     }
 
-    // ─── Accounts ────────────────────────────────────────────────────────────
+    // ─── VaultSpec Cloud (accounts) ──────────────────────────────────────────
 
-    suspend fun prelogin(email: String): Prelogin = call("POST", "/auth/prelogin", buildJsonObject { put("email", email) })
-
-    suspend fun register(registration: VSP.Registration) {
-        send("POST", "/auth/register", json.encodeToString(VSP.Registration.serializer(), registration), null)
+    suspend fun cloudRegister(email: String, password: String) {
+        send("POST", "/v1/auth/register", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
     }
 
-    suspend fun resendCode(email: String) {
-        send("POST", "/auth/resend-code", json.encodeToString(JsonObject.serializer(), buildJsonObject { put("email", email) }), null)
+    /** Checks the account password and emails a code. */
+    suspend fun cloudLogin(email: String, password: String) {
+        send("POST", "/v1/auth/login", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
     }
 
-    suspend fun verifyEmail(email: String, code: String, device: String): SessionResponse =
-        call("POST", "/auth/verify-email", buildJsonObject { put("email", email); put("code", code); put("device_name", device) })
+    suspend fun cloudVerify(email: String, password: String, code: String): CloudTokens = decode(serializer(),
+        send("POST", "/v1/auth/login/verify", obj { put("email", email); put("password", password); put("code", code) }, null, cloudBaseUrl))
 
-    suspend fun login(email: String, authKey: ByteArray, device: String): SessionResponse =
-        call("POST", "/auth/login", buildJsonObject { put("email", email); put("auth_key", VSP.b64(authKey)); put("device_name", device) })
+    suspend fun cloudRefresh(refreshToken: String): CloudTokens = decode(serializer(),
+        send("POST", "/v1/auth/refresh", obj { put("refreshToken", refreshToken) }, null, cloudBaseUrl))
+
+    suspend fun cloudLogout(refreshToken: String) {
+        send("POST", "/v1/auth/logout", obj { put("refreshToken", refreshToken) }, null, cloudBaseUrl)
+    }
+
+    suspend fun cloudVerifyPassword(accessToken: String, password: String) {
+        send("POST", "/v1/account/verify-password", obj { put("password", password) }, accessToken, cloudBaseUrl)
+    }
+
+    suspend fun cloudChangePassword(accessToken: String, current: String, new: String): CloudTokens = decode(serializer(),
+        send("POST", "/v1/account/password", obj { put("currentPassword", current); put("newPassword", new) }, accessToken, cloudBaseUrl))
+
+    // ─── Pass accounts ───────────────────────────────────────────────────────
+
+    /** Exchanges a Cloud access token for a Pass session (or "setup_required"). */
+    suspend fun signIn(cloudToken: String, device: String): CloudSignIn =
+        call("POST", "/auth/cloud", buildJsonObject { put("cloud_token", cloudToken); put("device_name", device) })
+
+    @Serializable
+    private data class Setup(
+        val cloud_token: String, val device_name: String, val kdf: VSP.KdfParams, val salt: String, val auth_key: String,
+        val recovery_auth_key: String, val public_keys: VSP.PublicKeys.Serialized, val public_keys_signature: VSP.Signature,
+        val account_key_password: VSP.Envelope, val account_key_recovery: VSP.Envelope, val private_keys: VSP.Envelope,
+    )
+
+    /** First use of Pass by a Cloud account: uploads the keys made on this device. */
+    suspend fun setup(cloudToken: String, device: String, r: VSP.Registration): SessionResponse = decode(serializer(), send("POST", "/auth/setup",
+        json.encodeToString(Setup.serializer(), Setup(cloudToken, device, r.kdf, r.salt, r.auth_key, r.recovery_auth_key, r.public_keys,
+            r.public_keys_signature, r.account_key_password, r.account_key_recovery, r.private_keys)), null))
 
     suspend fun logout() {
         runCatching { authorized("POST", "/auth/logout", null) }
         clear()
     }
 
-    @Serializable private data class ChangePassword(val current_auth_key: String, val new: VSP.NewCredentials)
+    @Serializable private data class ChangePassword(val current_auth_key: String, val new: VSP.NewCredentials, val unlock_mode: String)
 
-    suspend fun changePassword(currentAuthKey: ByteArray, new: VSP.NewCredentials) {
-        authorized("POST", "/auth/password", json.encodeToString(ChangePassword.serializer(), ChangePassword(VSP.b64(currentAuthKey), new)))
+    /** Re-seals the account key under a new unlock password; [unlockMode] says which password that is. */
+    suspend fun changePassword(currentAuthKey: ByteArray, new: VSP.NewCredentials, unlockMode: String) {
+        authorized("POST", "/auth/password", json.encodeToString(ChangePassword.serializer(), ChangePassword(VSP.b64(currentAuthKey), new, unlockMode)))
     }
 
     suspend fun deleteAccount(authKey: ByteArray) {
@@ -116,6 +150,9 @@ class ApiClient(
     }
 
     // ─── Transport ───────────────────────────────────────────────────────────
+
+    private fun obj(build: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): String =
+        json.encodeToString(JsonObject.serializer(), buildJsonObject(build))
 
     private suspend inline fun <reified T> call(method: String, path: String, body: JsonObject): T =
         decode(serializer(), send(method, path, json.encodeToString(JsonObject.serializer(), body), null))
@@ -151,9 +188,9 @@ class ApiClient(
         }
     }
 
-    private suspend fun send(method: String, path: String, body: String?, token: String?): String = withContext(Dispatchers.IO) {
+    private suspend fun send(method: String, path: String, body: String?, token: String?, base: String = baseUrl): String = withContext(Dispatchers.IO) {
         val requestBody = body?.toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url(baseUrl + path)
+        val request = Request.Builder().url(base + path)
             .method(method, requestBody ?: if (method in setOf("POST", "PUT", "PATCH")) "".toRequestBody() else null)
             .header("Accept", "application/json")
             .apply { token?.let { header("Authorization", "Bearer $it") } }

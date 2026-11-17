@@ -21,6 +21,9 @@ android {
         // override with -PapiBaseUrl=https://… .
         val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: "https://pass-api.vaultspec.in"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        // VaultSpec Cloud, where accounts live (the authenticator's backend)
+        val cloudBaseUrl = (project.findProperty("cloudBaseUrl") as String?) ?: "https://api.vaultspec.in"
+        buildConfigField("String", "CLOUD_BASE_URL", "\"$cloudBaseUrl\"")
     }
 
     buildTypes {
@@ -31,6 +34,11 @@ android {
                 ?.getProperty("api.base.url")
             val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: localApiBaseUrl ?: "http://10.0.2.2:8000"
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+            val localCloudBaseUrl = rootProject.file("local.properties").takeIf { it.exists() }
+                ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
+                ?.getProperty("cloud.base.url")
+            val cloudBaseUrl = (project.findProperty("cloudBaseUrl") as String?) ?: localCloudBaseUrl ?: "http://10.0.2.2:8080"
+            buildConfigField("String", "CLOUD_BASE_URL", "\"$cloudBaseUrl\"")
         }
         release {
             isMinifyEnabled = true

@@ -22,6 +22,7 @@ import com.vaultspec.pass.ui.PassTheme
 import com.vaultspec.pass.ui.RecoveryKitScreen
 import com.vaultspec.pass.ui.SignInScreen
 import com.vaultspec.pass.ui.SignUpScreen
+import com.vaultspec.pass.ui.UnlockPasswordScreen
 import com.vaultspec.pass.ui.VaultHome
 import com.vaultspec.pass.ui.VerifyEmailScreen
 import com.vaultspec.pass.ui.WelcomeScreen
@@ -68,6 +69,7 @@ class MainActivity : FragmentActivity() {
                     }
                     PassStore.Phase.RecoveryKit -> RecoveryKitScreen(store)
                     is PassStore.Phase.VerifyEmail -> VerifyEmailScreen(store, p.email)
+                    is PassStore.Phase.UnlockPassword -> UnlockPasswordScreen(store, p.previous)
                     PassStore.Phase.Locked -> { onboarding = "welcome"; LockScreen(store) }
                     PassStore.Phase.Unlocked -> VaultHome(store)
                 }

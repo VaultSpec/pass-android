@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +62,7 @@ fun SettingsScreen(store: PassStore) {
     var page by remember { mutableStateOf("main") }
     when (page) {
         "password" -> { ChangePasswordScreen(store) { page = "main" }; return }
+        "extra" -> { ExtraSecurityScreen(store) { page = "main" }; return }
         "delete" -> { DeleteAccountScreen(store) { page = "main" }; return }
     }
     val activity = LocalContext.current as FragmentActivity
@@ -112,7 +114,9 @@ fun SettingsScreen(store: PassStore) {
                         SegmentedControl(autoLockChoices, autoLock, { autoLock = it; store.autoLockSeconds = it })
                     }
                     RowDivider()
-                    Action("Change Password", Icons.Outlined.Key) { page = "password" }
+                    Action("Account Password", Icons.Outlined.Key) { page = "password" }
+                    RowDivider()
+                    Action("Extra Security", Icons.Outlined.Shield, detail = if (store.usesSecondPassword) "On" else "Off") { page = "extra" }
                     RowDivider()
                     Action("Lock Now", Icons.Outlined.Lock) { store.lock() }
                 }
@@ -134,7 +138,7 @@ fun SettingsScreen(store: PassStore) {
                 RowGroup(title = "Account") {
                     Action("Sign Out", Icons.AutoMirrored.Outlined.Logout) { confirmSignOut = true }
                     RowDivider()
-                    Action("Delete Account", Icons.Outlined.DeleteForever, MaterialTheme.colorScheme.error) { page = "delete" }
+                    Action("Delete Pass Data", Icons.Outlined.DeleteForever, MaterialTheme.colorScheme.error) { page = "delete" }
                 }
                 Text("VaultSpec Pass ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = colors.faint,
                      textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -148,11 +152,12 @@ fun SettingsScreen(store: PassStore) {
 }
 
 @Composable
-private fun Action(label: String, icon: ImageVector, tint: Color? = null, onClick: () -> Unit) {
+private fun Action(label: String, icon: ImageVector, tint: Color? = null, detail: String? = null, onClick: () -> Unit) {
     val p = Palette
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Space.lg, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         IconDisc(icon, tint = tint ?: p.text); Spacer(Modifier.width(Space.md))
         Text(label, color = tint ?: p.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = p.muted); Spacer(Modifier.width(Space.xs)) }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.faint, modifier = Modifier.size(18.dp))
     }
 }
@@ -167,18 +172,75 @@ private fun ChangePasswordScreen(store: PassStore, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
     FormPage(onBack) {
-        Text("Change password", style = MaterialTheme.typography.displaySmall)
-        Text("Your vault isn't re-encrypted; only the key that opens it changes. Other devices are signed out.",
+        Text("Account password", style = MaterialTheme.typography.displaySmall)
+        Text(if (store.usesSecondPassword)
+                 "The password of your VaultSpec account, also used by VaultSpec Authenticator. Your vault keeps unlocking with your second password. Other devices are signed out."
+             else
+                 "The password of your VaultSpec account, also used by VaultSpec Authenticator. It unlocks your vault too, so the vault is re-sealed with the new one (not re-encrypted). Other devices are signed out.",
              style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
-        PassField(current, { current = it }, "Current password", icon = Icons.Outlined.Lock, secret = true)
-        PassField(new, { new = it }, "New password", icon = Icons.Outlined.Key, secret = true)
+        PassField(current, { current = it }, "Current account password", icon = Icons.Outlined.Lock, secret = true)
+        PassField(new, { new = it }, "New account password", icon = Icons.Outlined.Key, secret = true)
         PassField(confirmation, { confirmation = it }, "Confirm new password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Done)
         StrengthMeter(new)
         ErrorText(error)
         PrimaryButton("Save", {
             working = true; error = null
-            scope.launch { runCatching { store.changePassword(current, new, confirmation) }.onSuccess { onBack() }.onFailure { error = it.message }; working = false }
+            scope.launch { runCatching { store.changeAccountPassword(current, new, confirmation) }.onSuccess { onBack() }.onFailure { error = it.message }; working = false }
         }, working = working, enabled = current.isNotEmpty() && new.isNotEmpty())
+    }
+}
+
+/** Extra security: a second password that alone unlocks the vault. */
+@Composable
+private fun ExtraSecurityScreen(store: PassStore, onBack: () -> Unit) {
+    var mode by remember { mutableStateOf(if (store.usesSecondPassword) "change" else "add") }
+    var first by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    BackHandler(onBack = onBack)
+    fun run(action: suspend () -> Unit) {
+        working = true; error = null
+        scope.launch { runCatching { action() }.onSuccess { onBack() }.onFailure { error = it.message }; working = false }
+    }
+    FormPage(onBack) {
+        Text("Extra security", style = MaterialTheme.typography.displaySmall)
+        Text("With a second password, your account password signs you in but can't open your vault. Even someone with your account password, or VaultSpec's servers, can't read it. If you forget the second password, only your recovery key gets you back in.",
+             style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+        if (store.usesSecondPassword) {
+            SegmentedControl(listOf("change" to "Change", "remove" to "Turn Off"), mode, { mode = it; first = ""; new = ""; confirmation = ""; error = null })
+        }
+        when (mode) {
+            "add" -> {
+                PassField(first, { first = it }, "Account password", icon = Icons.Outlined.Lock, secret = true)
+                PassField(new, { new = it }, "Second password", icon = Icons.Outlined.Key, secret = true)
+                PassField(confirmation, { confirmation = it }, "Confirm second password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Done)
+                StrengthMeter(new)
+                ErrorText(error)
+                PrimaryButton("Turn On", { run { store.addSecondPassword(first, new, confirmation) } }, working = working,
+                              enabled = first.isNotEmpty() && new.isNotEmpty())
+            }
+            "change" -> {
+                PassField(first, { first = it }, "Current second password", icon = Icons.Outlined.Lock, secret = true)
+                PassField(new, { new = it }, "New second password", icon = Icons.Outlined.Key, secret = true)
+                PassField(confirmation, { confirmation = it }, "Confirm new second password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Done)
+                StrengthMeter(new)
+                ErrorText(error)
+                PrimaryButton("Save", { run { store.changeSecondPassword(first, new, confirmation) } }, working = working,
+                              enabled = first.isNotEmpty() && new.isNotEmpty())
+            }
+            else -> {
+                Text("Your account password will unlock your vault again.", style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+                PassField(first, { first = it }, "Second password", icon = Icons.Outlined.Lock, secret = true)
+                PassField(new, { new = it }, "Account password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Done)
+                ErrorText(error)
+                PrimaryButton("Turn Off", { run { store.removeSecondPassword(first, new) } }, working = working,
+                              enabled = first.isNotEmpty() && new.isNotEmpty(), color = Danger)
+            }
+        }
+        Text("Other devices are signed out.", style = MaterialTheme.typography.bodySmall, color = Palette.faint)
     }
 }
 
@@ -190,10 +252,11 @@ private fun DeleteAccountScreen(store: PassStore, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
     FormPage(onBack) {
-        Text("Delete account", style = MaterialTheme.typography.displaySmall)
-        Text("Deletes your account, every vault you own and everything in them. People you shared with lose access. This can't be undone.",
+        Text("Delete Pass data", style = MaterialTheme.typography.displaySmall)
+        Text("Deletes your Pass vaults and everything in them. People you shared with lose access. Your VaultSpec account and Authenticator backups stay. This can't be undone.",
              style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
-        PassField(password, { password = it }, "Password", icon = Icons.Outlined.Lock, secret = true, imeAction = ImeAction.Done)
+        PassField(password, { password = it }, if (store.usesSecondPassword) "Second password" else "Account password",
+                  icon = Icons.Outlined.Lock, secret = true, imeAction = ImeAction.Done)
         ErrorText(error)
         PrimaryButton("Delete Account", {
             working = true; error = null

@@ -55,15 +55,22 @@ class LocalStore(private val context: Context) {
 
     // ─── Refresh token: encrypted with a Keystore key that needs no authentication ──
 
-    fun saveRefreshToken(token: String?) {
-        if (token == null) { prefs.edit().remove(REFRESH).apply(); return }
+    fun saveRefreshToken(token: String?) = saveToken(REFRESH, token)
+    fun loadRefreshToken(): String? = loadToken(REFRESH)
+
+    /** The VaultSpec Cloud refresh token: needed to change the account password from Settings. */
+    fun saveCloudRefreshToken(token: String?) = saveToken(CLOUD_REFRESH, token)
+    fun loadCloudRefreshToken(): String? = loadToken(CLOUD_REFRESH)
+
+    private fun saveToken(name: String, token: String?) {
+        if (token == null) { prefs.edit().remove(name).apply(); return }
         val cipher = Cipher.getInstance(AES_GCM).apply { init(Cipher.ENCRYPT_MODE, keystoreKey(TOKEN_KEY, requireAuth = false)) }
         val sealed = cipher.iv + cipher.doFinal(token.toByteArray())
-        prefs.edit().putString(REFRESH, VSP.b64(sealed)).apply()
+        prefs.edit().putString(name, VSP.b64(sealed)).apply()
     }
 
-    fun loadRefreshToken(): String? = runCatching {
-        val sealed = VSP.unb64(prefs.getString(REFRESH, null) ?: return null)
+    private fun loadToken(name: String): String? = runCatching {
+        val sealed = VSP.unb64(prefs.getString(name, null) ?: return null)
         val cipher = Cipher.getInstance(AES_GCM)
         cipher.init(Cipher.DECRYPT_MODE, keystoreKey(TOKEN_KEY, requireAuth = false), GCMParameterSpec(128, sealed, 0, 12))
         cipher.doFinal(sealed, 12, sealed.size - 12).decodeToString()
@@ -151,6 +158,7 @@ class LocalStore(private val context: Context) {
         const val TOKEN_KEY = "vsp.refresh-token"
         const val BIOMETRIC_KEY = "vsp.biometric"
         const val REFRESH = "refresh"
+        const val CLOUD_REFRESH = "cloud-refresh"
         const val BIOMETRICS = "biometrics"
         const val BIOMETRIC_BLOB = "biometric-blob"
         const val AUTO_LOCK = "auto-lock"
