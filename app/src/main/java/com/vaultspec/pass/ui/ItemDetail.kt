@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Visibility
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.crypto.SshKeys
+import com.vaultspec.pass.data.Attachment
 import com.vaultspec.pass.data.FieldKind
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemPayload
@@ -83,7 +85,7 @@ private fun detailGroups(p: ItemPayload): List<Pair<String?, List<DetailLine>>> 
 }
 
 @Composable
-fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, onEdit: () -> Unit) {
+fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, onEdit: () -> Unit, onMoved: (Item) -> Unit = {}) {
     val p = item.payload
     val vaults by store.vaults.collectAsState()
     val vault = vaults.firstOrNull { it.id == item.vaultId }
@@ -104,11 +106,35 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
     }
     val colors = Palette
     val scroll = rememberScrollState()
+    var moving by remember { mutableStateOf(false) }
+    var openingId by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf<Attachment?>(null) }
+    val canMove = vault?.canEdit == true && vaults.any { it.canEdit && it.id != item.vaultId }
+    /** Downloads and decrypts the file, then hands it to [then]. */
+    val withFile = { file: Attachment, then: (java.io.File) -> Unit ->
+        if (openingId == null) {
+            openingId = file.id
+            scope.launch {
+                runCatching { store.open(item, file) }.onSuccess(then).onFailure { toast = it.message }
+                openingId = null
+            }
+        }
+    }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val file = saving ?: return@rememberLauncherForActivityResult
+        saving = null
+        uri ?: return@rememberLauncherForActivityResult
+        withFile(file) { opened ->
+            runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { out -> opened.inputStream().use { it.copyTo(out) } } }
+                .onSuccess { toast = "Saved ${file.name}" }.onFailure { toast = "Couldn't save the file" }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(if (scroll.value > 220) p.displayTitle else "", centered = true, divider = scroll.value > 0,
                    navigation = if (wide) null else { { RoundAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, bordered = true) } }) {
+                if (canMove) RoundAction(Icons.AutoMirrored.Rounded.DriveFileMove, "Move to another vault", { moving = true }, bordered = true)
                 if (vault?.canEdit == true) {
                     RoundAction(if (p.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                 if (p.favorite) "Remove from favorites" else "Add to favorites", {
@@ -133,6 +159,19 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                             lines.forEachIndexed { i, line ->
                                 if (i > 0) RowDivider()
                                 DetailRow(line, now, copy)
+                            }
+                        }
+                    }
+                    if (p.attachments.isNotEmpty()) {
+                        RowGroup(title = "Files") {
+                            p.attachments.forEachIndexed { i, file ->
+                                if (i > 0) RowDivider()
+                                FileRow(file, busy = openingId == file.id, onClick = {
+                                    withFile(file) { if (!openFile(context, it, file.mime)) toast = "No app here can open ${file.name}" }
+                                }) {
+                                    RoundAction(Icons.Rounded.SaveAlt, "Save ${file.name}", { saving = file; saveFile.launch(file.name) })
+                                    RoundAction(Icons.Rounded.IosShare, "Share ${file.name}", { withFile(file) { shareFile(context, it, file.mime) } })
+                                }
                             }
                         }
                     }
@@ -174,6 +213,7 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                           "Save", onConfirm = { confirmExport = false; exportKey.launch(sshKeyFileName(p.text("public_key"))) },
                           onDismiss = { confirmExport = false })
         }
+        if (moving) MoveItemSheet(store, item, onDismiss = { moving = false }, onMoved = { moving = false; onMoved(it) })
         PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LocalNavClearance.current + Space.lg))
     }
 }

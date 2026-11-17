@@ -120,6 +120,30 @@ object VSP {
         }
     }
 
+    // ─── Attachments (protocol §6): 0x01 ‖ nonce ‖ AES-256-GCM(fileKey, bytes, "vsp:v1:attachment:<id>") ─
+
+    const val ATTACHMENT_OVERHEAD = 1 + 12 + 16
+    const val ATTACHMENT_MAX_BYTES = 25L * 1024 * 1024
+
+    fun encryptAttachment(fileKey: ByteArray, data: ByteArray, id: String, nonce: ByteArray = randomBytes(12)): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(fileKey, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(AAD.attachment(id).toByteArray())
+        return byteArrayOf(1) + nonce + cipher.doFinal(data)
+    }
+
+    fun decryptAttachment(fileKey: ByteArray, blob: ByteArray, id: String): ByteArray {
+        if (blob.size < ATTACHMENT_OVERHEAD || blob[0] != 1.toByte()) throw UnsupportedException()
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(fileKey, "AES"), GCMParameterSpec(128, blob.copyOfRange(1, 13)))
+            cipher.updateAAD(AAD.attachment(id).toByteArray())
+            return cipher.doFinal(blob, 13, blob.size - 13)
+        } catch (e: AEADBadTagException) {
+            throw DecryptionException()
+        }
+    }
+
     fun encryptJson(key: ByteArray, value: JsonObject, aad: String) =
         seal(key, json.encodeToString(JsonObject.serializer(), value).toByteArray(), aad)
 
@@ -133,6 +157,7 @@ object VSP {
         fun vaultKey(vault: String, user: String) = "vsp:v1:vault-key:$vault:$user"
         fun vault(id: String) = "vsp:v1:vault:$id"
         fun item(vault: String, item: String) = "vsp:v1:item:$vault:$item"
+        fun attachment(id: String) = "vsp:v1:attachment:$id"
     }
 
     // ─── X-Wing (draft-connolly-cfrg-xwing-kem-11), built from ML-KEM-768 and X25519 ──

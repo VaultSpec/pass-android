@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
@@ -64,6 +65,7 @@ fun SettingsScreen(store: PassStore) {
         "password" -> { ChangePasswordScreen(store) { page = "main" }; return }
         "extra" -> { ExtraSecurityScreen(store) { page = "main" }; return }
         "delete" -> { DeleteAccountScreen(store) { page = "main" }; return }
+        "vaults" -> { VaultsScreen(store) { page = "main" }; return }
     }
     val activity = LocalContext.current as FragmentActivity
     val context = LocalContext.current
@@ -93,6 +95,9 @@ fun SettingsScreen(store: PassStore) {
                         Text("${vaults.size} vault${if (vaults.size == 1) "" else "s"} · ${items.size} item${if (items.size == 1) "" else "s"}",
                              style = MaterialTheme.typography.bodySmall, color = colors.muted)
                     }
+                }
+                RowGroup(title = "Vaults") {
+                    Action("Vaults & File Storage", Icons.Outlined.Folder, detail = "${vaults.size}") { page = "vaults" }
                 }
                 RowGroup(title = "Security") {
                     if (canUseBiometrics(activity)) {

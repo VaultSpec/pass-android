@@ -14,11 +14,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.util.UUID
 import javax.crypto.Cipher
 
@@ -41,6 +43,9 @@ class PassStore(context: Context) {
 
     class UserException(message: String) : Exception(message)
 
+    /** A file picked to attach, not yet encrypted or uploaded. */
+    class NewFile(val name: String, val mime: String, val bytes: ByteArray)
+
     companion object {
         const val MIN_PASSWORD = 10
         val wrongPassword get() = UserException("Incorrect password.")
@@ -48,6 +53,8 @@ class PassStore(context: Context) {
     }
 
     private val local = LocalStore(context)
+    /** Decrypted copies of attachments, so other apps can open them. Emptied whenever the vault locks. */
+    private val openedFiles = File(context.cacheDir, "attachments").also { it.deleteRecursively() }
     val api = ApiClient(onRefreshTokenChange = { local.saveRefreshToken(it) })
 
     private var account: AccountKeys? = local.loadAccount()
@@ -69,6 +76,9 @@ class PassStore(context: Context) {
     val vaults: StateFlow<List<VaultInfo>> = _vaults.asStateFlow()
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     val items: StateFlow<List<Item>> = _items.asStateFlow()
+    private val _selectedVault = MutableStateFlow(local.selectedVault)
+    /** The vault the list shows, or null for all vaults. */
+    val selectedVault: StateFlow<String?> = _selectedVault.asStateFlow()
     private val _syncError = MutableStateFlow<String?>(null)
     val syncError: StateFlow<String?> = _syncError.asStateFlow()
     private val _syncing = MutableStateFlow(false)
@@ -240,6 +250,7 @@ class PassStore(context: Context) {
         privateKeys = null
         _vaults.value = emptyList()
         _items.value = emptyList()
+        openedFiles.deleteRecursively()
         _phase.value = Phase.Locked
     }
 
@@ -247,6 +258,8 @@ class PassStore(context: Context) {
         api.logout()
         local.loadCloudRefreshToken()?.let { runCatching { api.cloudLogout(it) } }
         local.eraseAll()
+        openedFiles.deleteRecursively()
+        _selectedVault.value = null
         account = null
         cache = LocalStore.Cache()
         accountKey = null
@@ -312,12 +325,12 @@ class PassStore(context: Context) {
         val opened = cache.vaults.values.mapNotNull { vault ->
             val wrapped = vault.wrapped_key ?: return@mapNotNull null
             val key = runCatching { VSP.unwrapVaultKey(wrapped, keys, vault.id, userId) }.getOrNull() ?: return@mapNotNull null
-            val name = vault.metadata?.let { m ->
-                runCatching { VSP.decryptJson(key, m, VSP.AAD.vault(vault.id))["name"]?.jsonPrimitive?.contentOrNull }.getOrNull()
-            }
-            VaultInfo(vault.id, name ?: "Vault", vault.role, key)
+            val meta = vault.metadata?.let { m -> runCatching { VSP.decryptJson(key, m, VSP.AAD.vault(vault.id)) }.getOrNull() }
+            fun text(k: String) = meta?.get(k)?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+            VaultInfo(vault.id, text("name") ?: "Vault", vault.role, key, text("icon").orEmpty())
         }.sortedWith(compareBy({ if (it.role == "owner") 0 else 1 }, { it.name.lowercase() }))
         _vaults.value = opened
+        if (_selectedVault.value != null && opened.none { it.id == _selectedVault.value }) selectVault(null)
         val vaultKeys = opened.associate { it.id to it.key }
         _items.value = cache.items.values.mapNotNull { remote ->
             val key = vaultKeys[remote.vault_id] ?: return@mapNotNull null
@@ -330,32 +343,136 @@ class PassStore(context: Context) {
 
     // ─── Editing ─────────────────────────────────────────────────────────────
 
-    suspend fun createVault(name: String) {
-        val keys = privateKeys ?: return
-        val saved = account ?: return
+    // ─── Vaults ──────────────────────────────────────────────────────────────
+
+    fun selectVault(id: String?) {
+        _selectedVault.value = id
+        local.selectedVault = id
+    }
+
+    private fun vaultMetadata(key: ByteArray, id: String, name: String, icon: String): VSP.Envelope {
+        val fields = mutableMapOf("name" to JsonPrimitive(name.trim()))
+        if (icon.isNotBlank()) fields["icon"] = JsonPrimitive(icon)
+        return VSP.encryptJson(key, JsonObject(fields), VSP.AAD.vault(id))
+    }
+
+    /** A new vault, owned by this account. Returns its id. */
+    suspend fun createVault(name: String, icon: String = ""): String {
+        if (name.isBlank()) throw UserException("Give the vault a name.")
+        val keys = privateKeys ?: throw UserException("Unlock first.")
+        val saved = account ?: throw UserException("Unlock first.")
         val id = UUID.randomUUID().toString()
         val key = VSP.randomBytes(32)
         val wrapped = withContext(Dispatchers.Default) { VSP.wrapVaultKey(key, keys.publicKeys(), id, saved.user_id) }
-        api.createVault(id, VSP.encryptJson(key, JsonObject(mapOf("name" to JsonPrimitive(name))), VSP.AAD.vault(id)), wrapped)
+        api.createVault(id, vaultMetadata(key, id, name, icon), wrapped)
+        sync()
+        return id
+    }
+
+    suspend fun updateVault(vault: VaultInfo, name: String, icon: String) {
+        if (name.isBlank()) throw UserException("Give the vault a name.")
+        api.updateVault(vault.id, vaultMetadata(vault.key, vault.id, name, icon))
         sync()
     }
 
-    /** Creates or updates an item. A stale version syncs and throws [conflict]. */
-    suspend fun save(payload: ItemPayload, existing: Item?, vaultId: String): Item {
-        val vault = _vaults.value.firstOrNull { it.id == vaultId } ?: throw UserException("Choose a vault.")
-        val id = existing?.id ?: UUID.randomUUID().toString()
-        val envelope = VSP.encryptJson(vault.key, payload.fields, VSP.AAD.item(vaultId, id))
+    /** Deletes the vault and everything in it, for everyone it's shared with. Owner only. */
+    suspend fun deleteVault(vault: VaultInfo) {
+        if (_vaults.value.count { it.isOwner } <= 1 && vault.isOwner) throw UserException("You need at least one vault of your own.")
+        api.deleteVault(vault.id)
+        if (_selectedVault.value == vault.id) selectVault(null)
+        sync()
+    }
+
+    /** Moves [item] to another vault, with its files. It gets a new id there. */
+    suspend fun move(item: Item, toVaultId: String): Item {
+        val target = _vaults.value.firstOrNull { it.id == toVaultId && it.canEdit } ?: throw UserException("Choose a vault you can edit.")
+        val newId = UUID.randomUUID().toString()
+        val envelope = VSP.encryptJson(target.key, item.payload.fields, VSP.AAD.item(toVaultId, newId))
         try {
-            val remote = api.putItem(vaultId, id, envelope, existing?.version ?: 0)
-            cache = cache.copy(items = cache.items + (id to remote))
+            val remote = api.moveItem(item.vaultId, item.id, item.version, toVaultId, newId, envelope)
+            cache = cache.copy(items = cache.items - item.id + (newId to remote))
             local.saveCache(cache)
             rebuild()
-            return Item(id, vaultId, remote.version, payload)
+            return Item(newId, toVaultId, remote.version, item.payload)
         } catch (e: ApiClient.ApiException) {
             if (e.code == "version_conflict") { sync(); throw conflict }
             throw e
         }
     }
+
+    // ─── Items ───────────────────────────────────────────────────────────────
+
+    /**
+     * Creates or updates an item. [newFiles] are encrypted and uploaded first, then listed in the item;
+     * [removed] files are deleted once the item no longer lists them. A stale version syncs and throws [conflict].
+     */
+    suspend fun save(payload: ItemPayload, existing: Item?, vaultId: String, newFiles: List<NewFile> = emptyList(),
+                     removed: List<Attachment> = emptyList()): Item {
+        val vault = _vaults.value.firstOrNull { it.id == vaultId } ?: throw UserException("Choose a vault.")
+        val id = existing?.id ?: UUID.randomUUID().toString()
+        val uploaded = mutableListOf<Attachment>()
+        try {
+            for (file in newFiles) uploaded += upload(vaultId, id, file)
+        } catch (e: Exception) {
+            discard(vaultId, uploaded)
+            throw e
+        }
+        val final = if (newFiles.isEmpty() && removed.isEmpty()) payload
+            else payload.withAttachments(payload.attachments.filter { kept -> removed.none { it.id == kept.id } } + uploaded)
+        val envelope = VSP.encryptJson(vault.key, final.fields, VSP.AAD.item(vaultId, id))
+        try {
+            val remote = api.putItem(vaultId, id, envelope, existing?.version ?: 0)
+            cache = cache.copy(items = cache.items + (id to remote))
+            local.saveCache(cache)
+            rebuild()
+            discard(vaultId, removed)
+            return Item(id, vaultId, remote.version, final)
+        } catch (e: Exception) {
+            discard(vaultId, uploaded)
+            if (e is ApiClient.ApiException && e.code == "version_conflict") { sync(); throw conflict }
+            throw e
+        }
+    }
+
+    private suspend fun discard(vaultId: String, files: List<Attachment>) {
+        files.forEach { runCatching { api.deleteAttachment(vaultId, it.id) } }
+    }
+
+    /** Encrypts [file] with a new key of its own and uploads it straight to storage. */
+    private suspend fun upload(vaultId: String, itemId: String, file: NewFile): Attachment {
+        if (file.bytes.size > VSP.ATTACHMENT_MAX_BYTES) throw UserException("“${file.name}” is over 25 MB.")
+        val id = UUID.randomUUID().toString()
+        val key = VSP.randomBytes(32)
+        val blob = withContext(Dispatchers.Default) { VSP.encryptAttachment(key, file.bytes, id) }
+        val slot = api.newAttachment(vaultId, itemId, id, blob.size)
+        api.upload(slot.upload_url, slot.upload_headers, blob)
+        try {
+            api.completeAttachment(vaultId, id)
+        } catch (e: ApiClient.ApiException) {
+            if (e.code != "upload_missing") throw e
+            delay(1500)
+            api.completeAttachment(vaultId, id)
+        }
+        return Attachment(id, file.name, file.mime, file.bytes.size.toLong(), VSP.b64(key))
+    }
+
+    /** Downloads and decrypts a file to this app's cache, so it can be opened or shared. Deleted on lock. */
+    suspend fun open(item: Item, file: Attachment): File {
+        val dir = File(openedFiles, file.id)
+        val name = file.name.replace(Regex("[/\\\u0000]"), "_").take(120).ifBlank { "file" }
+        val target = File(dir, name)
+        if (target.exists() && target.length() == file.size) return target
+        val link = api.attachmentDownload(item.vaultId, file.id)
+        val blob = api.download(link.download_url)
+        val data = withContext(Dispatchers.Default) {
+            try { VSP.decryptAttachment(VSP.unb64(file.key), blob, file.id) }
+            catch (e: Exception) { throw UserException("“${file.name}” couldn't be decrypted.") }
+        }
+        withContext(Dispatchers.IO) { dir.mkdirs(); target.writeBytes(data) }
+        return target
+    }
+
+    suspend fun storageUsage(): StorageUsage = api.storageUsage()
 
     suspend fun delete(item: Item) {
         try {

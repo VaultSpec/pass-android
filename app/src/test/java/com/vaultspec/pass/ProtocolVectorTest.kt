@@ -65,6 +65,17 @@ class ProtocolVectorTest {
         }
     }
 
+    @Test fun attachmentsAreByteExact() {
+        for (v in vectors.getValue("attachments").jsonArray.map { it.jsonObject }) {
+            val key = v.hex("file_key")
+            val id = v.getValue("attachment_id").str()
+            val blob = v.hex("blob")
+            assertArrayEquals(blob, VSP.encryptAttachment(key, v.hex("plaintext"), id, v.hex("nonce")))
+            assertArrayEquals(v.hex("plaintext"), VSP.decryptAttachment(key, blob, id))
+            assertThrows(VSP.DecryptionException::class.java) { VSP.decryptAttachment(key, blob, id.dropLast(1) + "9") }
+        }
+    }
+
     @Test fun accountUnlocksAndVaultOpens() {
         for (v in vectors.getValue("accounts").jsonArray.map { it.jsonObject }) {
             val params = v.getValue("kdf").decode<VSP.KdfParams>()

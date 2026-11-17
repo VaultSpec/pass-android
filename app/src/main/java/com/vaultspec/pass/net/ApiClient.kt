@@ -2,10 +2,13 @@ package com.vaultspec.pass.net
 
 import com.vaultspec.pass.BuildConfig
 import com.vaultspec.pass.crypto.VSP
+import com.vaultspec.pass.data.AttachmentDownload
+import com.vaultspec.pass.data.AttachmentUpload
 import com.vaultspec.pass.data.CloudSignIn
 import com.vaultspec.pass.data.CloudTokens
 import com.vaultspec.pass.data.RemoteItem
 import com.vaultspec.pass.data.SessionResponse
+import com.vaultspec.pass.data.StorageUsage
 import com.vaultspec.pass.data.SyncResult
 import com.vaultspec.pass.data.Tokens
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +47,8 @@ class ApiClient(
     @Serializable private data class ErrorBody(val error: String, val message: String)
 
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
+    /** Files go straight to and from the storage bucket, which can take a while on a phone connection. */
+    private val files = http.newBuilder().callTimeout(5, TimeUnit.MINUTES).readTimeout(60, TimeUnit.SECONDS).build()
     private val json = VSP.json
     private val refreshLock = Mutex()
     private var accessToken: String? = null
@@ -147,6 +152,58 @@ class ApiClient(
 
     suspend fun deleteItem(vault: String, item: String, expectedVersion: Int) {
         authorized("DELETE", "/vaults/$vault/items/$item?expected_version=$expectedVersion", null)
+    }
+
+    @Serializable private data class UpdateVault(val metadata: VSP.Envelope)
+
+    suspend fun updateVault(id: String, metadata: VSP.Envelope) {
+        authorized("PATCH", "/vaults/$id", json.encodeToString(UpdateVault.serializer(), UpdateVault(metadata)))
+    }
+
+    suspend fun deleteVault(id: String) {
+        authorized("DELETE", "/vaults/$id", null)
+    }
+
+    @Serializable private data class MoveItem(val expected_version: Int, val to_vault_id: String, val to_item_id: String, val data: VSP.Envelope)
+
+    /** Moves an item to another vault: deleted here, created there as [toItem] (sealed for that vault). */
+    suspend fun moveItem(vault: String, item: String, expectedVersion: Int, toVault: String, toItem: String, data: VSP.Envelope): RemoteItem =
+        decode(serializer(), authorized("POST", "/vaults/$vault/items/$item/move",
+            json.encodeToString(MoveItem.serializer(), MoveItem(expectedVersion, toVault, toItem, data))))
+
+    // ─── Attachments ─────────────────────────────────────────────────────────
+
+    suspend fun newAttachment(vault: String, item: String, id: String, size: Int): AttachmentUpload =
+        decode(serializer(), authorized("POST", "/vaults/$vault/items/$item/attachments", obj { put("id", id); put("size", size) }))
+
+    suspend fun completeAttachment(vault: String, id: String) {
+        authorized("POST", "/vaults/$vault/attachments/$id/complete", null)
+    }
+
+    suspend fun attachmentDownload(vault: String, id: String): AttachmentDownload =
+        decode(serializer(), authorized("GET", "/vaults/$vault/attachments/$id", null))
+
+    suspend fun deleteAttachment(vault: String, id: String) {
+        authorized("DELETE", "/vaults/$vault/attachments/$id", null)
+    }
+
+    suspend fun storageUsage(): StorageUsage = decode(serializer(), authorized("GET", "/attachments/usage", null))
+
+    /** PUTs encrypted bytes to a presigned bucket URL, with exactly the headers the API gave. No Authorization. */
+    suspend fun upload(url: String, headers: Map<String, String>, blob: ByteArray) = withContext(Dispatchers.IO) {
+        val type = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: "application/octet-stream"
+        val request = Request.Builder().url(url).put(blob.toRequestBody(type.toMediaType()))
+            .apply { headers.forEach { (k, v) -> if (!k.equals("Content-Type", true)) header(k, v) } }.build()
+        val response = try { files.newCall(request).execute() } catch (e: IOException) { throw ApiException.offline }
+        response.use { if (!it.isSuccessful) throw ApiException(it.code, "upload_failed", "The file couldn't be uploaded (${it.code}). Try again.") }
+    }
+
+    suspend fun download(url: String): ByteArray = withContext(Dispatchers.IO) {
+        val response = try { files.newCall(Request.Builder().url(url).build()).execute() } catch (e: IOException) { throw ApiException.offline }
+        response.use {
+            if (!it.isSuccessful) throw ApiException(it.code, "download_failed", "The file couldn't be downloaded (${it.code}). Try again.")
+            it.body?.bytes() ?: ByteArray(0)
+        }
     }
 
     // ─── Transport ───────────────────────────────────────────────────────────

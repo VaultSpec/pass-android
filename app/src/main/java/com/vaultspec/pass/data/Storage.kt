@@ -86,6 +86,11 @@ class LocalStore(private val context: Context) {
         get() = prefs.getInt(AUTO_LOCK, 60)
         set(value) { prefs.edit().putInt(AUTO_LOCK, value).apply() }
 
+    /** The vault the list shows, or null for all of them. */
+    var selectedVault: String?
+        get() = prefs.getString(SELECTED_VAULT, null)
+        set(value) { prefs.edit().apply { if (value == null) remove(SELECTED_VAULT) else putString(SELECTED_VAULT, value) }.apply() }
+
     /** A cipher to authorise with BiometricPrompt before storing the accountKey. */
     fun biometricEncryptCipher(): Cipher {
         deleteKey(BIOMETRIC_KEY)
@@ -162,5 +167,6 @@ class LocalStore(private val context: Context) {
         const val BIOMETRICS = "biometrics"
         const val BIOMETRIC_BLOB = "biometric-blob"
         const val AUTO_LOCK = "auto-lock"
+        const val SELECTED_VAULT = "selected-vault"
     }
 }

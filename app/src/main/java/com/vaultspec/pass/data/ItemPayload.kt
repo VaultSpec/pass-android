@@ -163,6 +163,8 @@ data class ItemPayload(val fields: JsonObject) {
         get() = (fields["urls"] as? JsonArray)?.map { it.string() }?.filter { it.isNotEmpty() } ?: emptyList()
     val customFields: List<CustomField>
         get() = (fields["fields"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::CustomField) } ?: emptyList()
+    val attachments: List<Attachment>
+        get() = (fields["attachments"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(Attachment::parse) } ?: emptyList()
 
     /** Built-in fields with a value, in template order. */
     val filledFields get() = type.fields.mapNotNull { spec -> text(spec.key).takeIf { it.isNotEmpty() }?.let { spec to it } }
@@ -209,7 +211,7 @@ data class ItemPayload(val fields: JsonObject) {
     /** Whether [query] appears in the title or any value that isn't secret. */
     fun matches(query: String): Boolean {
         if (query.isBlank()) return true
-        val visible = listOf(title, notes, type.label) + urls +
+        val visible = listOf(title, notes, type.label) + urls + attachments.map { it.name } +
             type.fields.filter { !it.kind.secret }.map { text(it.key) } +
             customFields.filter { !it.kind.secret && it.kind != FieldKind.TOTP }.flatMap { listOf(it.label, it.value) } +
             customFields.map { it.section }
@@ -233,6 +235,9 @@ data class ItemPayload(val fields: JsonObject) {
     }
 
     fun withFavorite(favorite: Boolean) = ItemPayload(JsonObject(fields + ("favorite" to JsonPrimitive(favorite))))
+
+    fun withAttachments(files: List<Attachment>) =
+        ItemPayload(JsonObject(if (files.isEmpty()) fields - "attachments" else fields + ("attachments" to JsonArray(files.map { it.json() }))))
 
     companion object {
         fun new(type: ItemType) = ItemPayload(JsonObject(mapOf(

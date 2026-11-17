@@ -61,16 +61,54 @@ data class RemoteItem(
 )
 
 @Serializable
+data class AttachmentUpload(val id: String, val upload_url: String, val upload_headers: Map<String, String> = emptyMap(), val expires_in: Int)
+
+@Serializable
+data class AttachmentDownload(val id: String, val download_url: String, val size: Long, val expires_in: Int)
+
+@Serializable
+data class StorageUsage(val used: Long, val limit: Long, val max_file_size: Long)
+
+@Serializable
 data class SyncResult(val revision: Long, val full: Boolean, val vaults: List<RemoteVault>, val items: List<RemoteItem>)
 
 // ─── Decrypted model ─────────────────────────────────────────────────────────
 
 data class Item(val id: String, val vaultId: String, val version: Int, val payload: ItemPayload)
 
-data class VaultInfo(val id: String, val name: String, val role: String, val key: ByteArray) {
+data class VaultInfo(val id: String, val name: String, val role: String, val key: ByteArray, val icon: String = "") {
     val canEdit get() = role in setOf("editor", "admin", "owner")
-    override fun equals(other: Any?) = other is VaultInfo && id == other.id && name == other.name && role == other.role
+    val canRename get() = role in setOf("admin", "owner")
+    val isOwner get() = role == "owner"
+    override fun equals(other: Any?) = other is VaultInfo && id == other.id && name == other.name && role == other.role && icon == other.icon
     override fun hashCode() = id.hashCode()
+}
+
+/** A file in an item (protocol §6): its own key, so it moves with the item. [size] is before encryption. */
+data class Attachment(val id: String, val name: String, val mime: String, val size: Long, val key: String) {
+    fun json() = kotlinx.serialization.json.buildJsonObject {
+        put("id", kotlinx.serialization.json.JsonPrimitive(id)); put("name", kotlinx.serialization.json.JsonPrimitive(name))
+        put("mime", kotlinx.serialization.json.JsonPrimitive(mime)); put("size", kotlinx.serialization.json.JsonPrimitive(size))
+        put("key", kotlinx.serialization.json.JsonPrimitive(key))
+    }
+
+    companion object {
+        fun parse(raw: JsonObject): Attachment? {
+            fun text(k: String) = (raw[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+            val id = text("id") ?: return null
+            val key = text("key") ?: return null
+            val size = (raw["size"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull() ?: 0
+            return Attachment(id, text("name") ?: "File", text("mime") ?: "application/octet-stream", size, key)
+        }
+    }
+}
+
+/** "1.2 MB" */
+fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
+    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
+    else -> "%.2f GB".format(bytes / 1024.0 / 1024.0 / 1024.0)
 }
 
 /** Time-based codes for the item's "totp" field, which holds an otpauth:// link or a bare secret. */

@@ -119,7 +119,10 @@ private val NavClearance = 112.dp
  */
 @Composable
 fun VaultHome(store: PassStore) {
-    val items by store.items.collectAsState()
+    val allItems by store.items.collectAsState()
+    val selectedVault by store.selectedVault.collectAsState()
+    val items = if (selectedVault == null) allItems else allItems.filter { it.vaultId == selectedVault }
+    var managingVaults by remember { mutableStateOf(false) }
     var tab by rememberSaveable { mutableStateOf(Tab.VAULT) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Pair<Item?, ItemType>?>(null) }
@@ -130,6 +133,10 @@ fun VaultHome(store: PassStore) {
 
     editing?.let { (item, type) ->
         ItemEditScreen(store, item, type, onDone = { saved -> saved?.let { selectedId = it.id }; editing = null })
+        return
+    }
+    if (managingVaults) {
+        VaultsScreen(store, onBack = { managingVaults = false })
         return
     }
 
@@ -143,7 +150,8 @@ fun VaultHome(store: PassStore) {
                     Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null)
                     Tab.SETTINGS -> SettingsScreen(store)
                     Tab.VAULT -> VaultPane(store, items, filter, { filter = it }, search, { search = it }, listState, selectedId,
-                                           { selectedId = it }, onEdit = { editing = it to it.payload.type })
+                                           { selectedId = it }, onEdit = { editing = it to it.payload.type },
+                                           onManageVaults = { managingVaults = true })
                 }
             }
         }
@@ -161,7 +169,8 @@ fun VaultHome(store: PassStore) {
                 content(Modifier.weight(1f))
             }
             Layout.EXPANDED -> Row(Modifier.fillMaxSize()) {
-                Sidebar(store, items, tab, filter, onTab = { tab = it }, onFilter = { tab = Tab.VAULT; filter = it }, onNew = newItem)
+                Sidebar(store, items, allItems, tab, filter, onTab = { tab = it }, onFilter = { tab = Tab.VAULT; filter = it }, onNew = newItem,
+                        onManageVaults = { managingVaults = true })
                 content(Modifier.weight(1f))
             }
         }
@@ -224,9 +233,11 @@ private fun VerticalNav(store: PassStore, tab: Tab, onTab: (Tab) -> Unit, onNew:
 
 /** Large screens: navigation and categories in one column. */
 @Composable
-private fun Sidebar(store: PassStore, items: List<Item>, tab: Tab, filter: Filter, onTab: (Tab) -> Unit, onFilter: (Filter) -> Unit,
-                    onNew: () -> Unit) {
+private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, tab: Tab, filter: Filter, onTab: (Tab) -> Unit,
+                    onFilter: (Filter) -> Unit, onNew: () -> Unit, onManageVaults: () -> Unit) {
     val p = Palette
+    val vaults by store.vaults.collectAsState()
+    val selectedVault by store.selectedVault.collectAsState()
     val types = ItemType.entries.filter { t -> items.any { it.payload.type == t } }
     Column(Modifier.width(272.dp).fillMaxHeight()
                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
@@ -245,6 +256,19 @@ private fun Sidebar(store: PassStore, items: List<Item>, tab: Tab, filter: Filte
             Tab.entries.forEach { t ->
                 SidebarItem(t.label, t.icon, null, t == tab && (t != Tab.VAULT || filter == Filter.All)) {
                     onTab(t); if (t == Tab.VAULT) onFilter(Filter.All)
+                }
+            }
+            Row(Modifier.padding(start = Space.lg, top = Space.xl, bottom = Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                Text("Vaults", style = MaterialTheme.typography.titleSmall, color = p.muted, modifier = Modifier.weight(1f))
+                Text("Manage", style = MaterialTheme.typography.labelMedium, color = p.text,
+                     modifier = Modifier.clip(Pill).clickable(onClick = onManageVaults).padding(horizontal = Space.md, vertical = 4.dp))
+            }
+            SidebarItem("All Vaults", Icons.Rounded.Apps, allItems.size, tab == Tab.VAULT && selectedVault == null) {
+                store.selectVault(null); onTab(Tab.VAULT)
+            }
+            vaults.forEach { v ->
+                SidebarItem(v.name, vaultIcon(v.icon), allItems.count { it.vaultId == v.id }, tab == Tab.VAULT && selectedVault == v.id) {
+                    store.selectVault(v.id); onTab(Tab.VAULT)
                 }
             }
             Text("Categories", style = MaterialTheme.typography.titleSmall, color = p.muted,
@@ -280,21 +304,25 @@ private fun SidebarItem(label: String, icon: ImageVector, count: Int?, selected:
 @Composable
 private fun VaultPane(
     store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
-    listState: LazyListState, selectedId: String?, onSelectId: (String?) -> Unit, onEdit: (Item) -> Unit,
+    listState: LazyListState, selectedId: String?, onSelectId: (String?) -> Unit, onEdit: (Item) -> Unit, onManageVaults: () -> Unit,
 ) {
     val selected = items.firstOrNull { it.id == selectedId }
+    val onMoved = { moved: Item ->
+        if (store.selectedVault.value != null) store.selectVault(moved.vaultId)
+        onSelectId(moved.id)
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 680.dp
         val roomy = maxWidth >= 1000.dp
         val list = @Composable { modifier: Modifier ->
             ItemList(store, items, filter, onFilter, search, onSearch, listState, if (wide) selectedId else null, modifier,
-                     onSelect = { onSelectId(it.id) })
+                     onSelect = { onSelectId(it.id) }, onManageVaults = onManageVaults)
         }
         if (wide) {
             Row(Modifier.fillMaxSize()) {
                 list(Modifier.width(if (roomy) 420.dp else 360.dp).fillMaxHeight())
                 Box(Modifier.weight(1f).fillMaxHeight().padding(Space.md).card(Radius.large)) {
-                    if (selected != null) ItemDetail(store, selected, wide = true, onBack = { onSelectId(null) }, onEdit = { onEdit(selected) })
+                    if (selected != null) ItemDetail(store, selected, wide = true, onBack = { onSelectId(null) }, onEdit = { onEdit(selected) }, onMoved = onMoved)
                     else EmptyState(Icons.Rounded.Shield, "Nothing selected", "Pick an item to see its details.", Modifier.align(Alignment.Center))
                 }
             }
@@ -307,7 +335,7 @@ private fun VaultPane(
                 },
             ) { id ->
                 val item = id?.let { i -> items.firstOrNull { it.id == i } }
-                if (item != null) ItemDetail(store, item, wide = false, onBack = { onSelectId(null) }, onEdit = { onEdit(item) })
+                if (item != null) ItemDetail(store, item, wide = false, onBack = { onSelectId(null) }, onEdit = { onEdit(item) }, onMoved = onMoved)
                 else list(Modifier.fillMaxSize())
             }
         }
@@ -317,9 +345,12 @@ private fun VaultPane(
 @Composable
 private fun ItemList(
     store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
-    listState: LazyListState, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit,
+    listState: LazyListState, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit, onManageVaults: () -> Unit,
 ) {
     val syncError by store.syncError.collectAsState()
+    val allItems by store.items.collectAsState()
+    val selectedVault by store.selectedVault.collectAsState()
+    var pickingVault by remember { mutableStateOf(false) }
     val syncing by store.syncing.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -351,8 +382,7 @@ private fun ItemList(
             item {
                 Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    LogoCircle(36.dp)
-                    Text("VaultSpec Pass", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    VaultSwitcher(store, Modifier.weight(1f)) { pickingVault = true }
                     if (syncing) Box(Modifier.size(ControlSize.medium), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.text)
                     } else RoundAction(Icons.Rounded.Sync, "Sync now", { scope.launch { store.sync() } }, bordered = true)
@@ -385,7 +415,8 @@ private fun ItemList(
                 item {
                     EmptyState(if (search.isBlank()) Icons.Rounded.Shield else Icons.Rounded.Search,
                                if (search.isBlank()) "Nothing here yet" else "No matches",
-                               if (search.isBlank()) "Tap + to add a login, card, API key or note. It's encrypted on this device before it's synced."
+                               if (search.isBlank()) (if (selectedVault != null) "This vault is empty. Tap + to add something to it."
+                                                      else "Tap + to add a login, card, API key or note. It's encrypted on this device before it's synced.")
                                else "Try a different search.", Modifier.fillMaxWidth().padding(top = Space.lg))
                 }
             } else {
@@ -411,6 +442,8 @@ private fun ItemList(
     }
 
     if (filtering) FilterSheet(items, filter, { onFilter(it); filtering = false }, { filtering = false })
+    if (pickingVault) VaultPickerSheet(store, allItems, onDismiss = { pickingVault = false },
+                                       onManage = { pickingVault = false; onManageVaults() })
 }
 
 @Composable

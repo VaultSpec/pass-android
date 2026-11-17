@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
@@ -74,7 +75,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.crypto.SshKeys
+import com.vaultspec.pass.data.Attachment
 import com.vaultspec.pass.data.CustomField
+import com.vaultspec.pass.data.formatBytes
 import com.vaultspec.pass.data.FieldKind
 import com.vaultspec.pass.data.FieldSpec
 import com.vaultspec.pass.data.Item
@@ -158,7 +161,12 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
     }
     var notes by remember { mutableStateOf(base.notes) }
     var favorite by remember { mutableStateOf(base.favorite) }
-    var vaultId by remember { mutableStateOf(item?.vaultId ?: vaults.firstOrNull { it.canEdit }?.id ?: "") }
+    var vaultId by remember {
+        mutableStateOf(item?.vaultId ?: store.selectedVault.value?.takeIf { id -> vaults.any { it.id == id && it.canEdit } }
+                       ?: vaults.firstOrNull { it.canEdit }?.id ?: "")
+    }
+    val keptFiles = remember { base.attachments.toMutableStateList() }
+    val newFiles = remember { mutableStateListOf<PassStore.NewFile>() }
     var generateFor by remember { mutableStateOf<Target?>(null) }
     var pickDateFor by remember { mutableStateOf<Target?>(null) }
     var pickMonthFor by remember { mutableStateOf<Target?>(null) }
@@ -194,6 +202,15 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
         if (public.isBlank() || public == autoPublicKey) { values["public_key"] = derived; autoPublicKey = derived }
     }
 
+    val addFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        scope.launch {
+            for (uri in uris) {
+                if (keptFiles.size + newFiles.size >= 50) { error = "An item can have up to 50 files."; break }
+                readPickedFile(context, uri).onSuccess { newFiles.add(it); error = null }.onFailure { error = it.message }
+            }
+        }
+    }
+
     val importKey = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         readKeyFile(context, uri).onSuccess { setPrivateKey(it); error = null }.onFailure { error = it.message }
@@ -223,7 +240,11 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
         scope.launch {
             // An SSH key's type is kept for display, read from its public key
             val extra = if (type == ItemType.SSH_KEY) mapOf("key_type" to (SshKeys.keyType(values["public_key"].orEmpty()) ?: "")) else emptyMap()
-            runCatching { store.save(base.edited(title, values.toMap() + extra, urls.toList(), notes, favorite, finalFields()), item, vaultId) }
+            val removed = base.attachments.filter { old -> keptFiles.none { it.id == old.id } }
+            runCatching {
+                store.save(base.edited(title, values.toMap() + extra, urls.toList(), notes, favorite, finalFields()), item, vaultId,
+                           newFiles.toList(), removed)
+            }
                 .onSuccess { onDone(it) }.onFailure { error = it.message }
             working = false
         }
@@ -266,7 +287,8 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
     Column(Modifier.fillMaxSize().spotlight().safeDrawingPadding().imePadding()) {
         TopBar(if (item == null) "New ${type.label}" else "Edit ${type.label}", centered = true, divider = scroll.value > 0,
                navigation = { RoundAction(Icons.Rounded.Close, "Cancel", { onDone(null) }, bordered = true) }) {
-            CompactButton(if (working) "Saving…" else "Save", { save() }, primary = true, enabled = canSave)
+            CompactButton(if (working) (if (newFiles.isNotEmpty()) "Uploading…" else "Saving…") else "Save", { save() }, primary = true,
+                          enabled = canSave)
         }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Space.lg), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(top = Space.sm, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(Space.xl)) {
@@ -360,6 +382,21 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
                         val draft = SectionDraft(UUID.randomUUID().toString(), "")
                         newSectionIds.add(draft.id); sections.add(draft)
                     }
+                }
+
+                RowGroup(title = "Files") {
+                    keptFiles.toList().forEach { file ->
+                        FileRow(file) { RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove ${file.name}", { keptFiles.remove(file) }) }
+                        RowDivider()
+                    }
+                    newFiles.toList().forEach { file ->
+                        FileRow(Attachment("", file.name, file.mime, file.bytes.size.toLong(), ""),
+                                subtitle = "${formatBytes(file.bytes.size.toLong())} · uploads when you save") {
+                            RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove ${file.name}", { newFiles.remove(file) })
+                        }
+                        RowDivider()
+                    }
+                    AddRow("Add Files", icon = Icons.Rounded.AttachFile) { addFiles.launch(arrayOf("*/*")) }
                 }
 
                 RowGroup(title = "Notes") {
@@ -456,7 +493,8 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
     }
 
     if (confirmDelete && item != null) {
-        ConfirmDialog("Delete ${base.displayTitle}?", "It's removed from every device that can see this vault.", "Delete",
+        ConfirmDialog("Delete ${base.displayTitle}?",
+                      "It's removed from every device that can see this vault" + (if (base.attachments.isNotEmpty()) ", with its files." else "."), "Delete",
                       onConfirm = { scope.launch { runCatching { store.delete(item) }.onSuccess { onDone(null) }.onFailure { error = it.message } } },
                       onDismiss = { confirmDelete = false })
     }
