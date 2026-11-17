@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -86,8 +87,16 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -239,10 +248,44 @@ fun TypeTile(type: ItemType, size: Dp = 48.dp) {
     }
 }
 
-/** Logins get a monogram coloured from their name; everything else gets its type's disc. */
+/** Logins show their service's logo (found from the website, then the title), or a monogram; everything else its type's disc. */
 @Composable
 fun ItemIcon(payload: ItemPayload, size: Dp = 48.dp) {
-    if (payload.type == ItemType.LOGIN) Monogram(payload.displayTitle, size) else TypeTile(payload.type, size)
+    if (payload.type == ItemType.LOGIN) ServiceIcon(payload.urls + payload.title, size) { Monogram(payload.displayTitle, size) }
+    else TypeTile(payload.type, size)
+}
+
+/**
+ * The first bundled brand logo matching any of [queries] (URLs, domains or names, in priority order), on a dark disc.
+ * Shows [fallback] while looking up and when nothing matches.
+ */
+@Composable
+fun ServiceIcon(queries: List<String>, size: Dp = 48.dp, fallback: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val keys = queries.map { it.trim() }.filter { it.length >= 2 }
+    val cached = keys.firstNotNullOfOrNull { BrandIconPack.cached(it) }
+    val icon by produceState(cached, keys) {
+        value = cached ?: withContext(Dispatchers.IO) { keys.firstNotNullOfOrNull { BrandIconPack.find(context.applicationContext, it) } }
+    }
+    icon?.let { BrandDisc(it, size) } ?: fallback()
+}
+
+@Composable
+private fun BrandDisc(icon: BrandIcon, size: Dp) {
+    val p = Palette
+    val lum = icon.color.luminance()
+    // Near-black brands vanish on the dark disc and near-white ones on the light one: draw those in the text colour
+    val glyph = when {
+        p.dark && lum < 0.08f -> p.text
+        !p.dark && lum > 0.8f -> p.text
+        else -> icon.color
+    }
+    Box(Modifier.size(size).clip(CircleShape).background(p.well).border(edgeLight(), CircleShape).semantics { contentDescription = icon.slug },
+        contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size * 0.5f)) {
+            scale(this.size.width / BrandIconPack.VIEWPORT, pivot = Offset.Zero) { drawPath(icon.path, glyph) }
+        }
+    }
 }
 
 /** A dark disc with the item's initial, coloured consistently from its name. */
@@ -276,45 +319,6 @@ fun IconChip(icon: ImageVector, width: Dp = 64.dp, height: Dp = 44.dp, inverted:
     val p = Palette
     Box(Modifier.size(width, height).clip(Pill).background(litFace(inverted)).border(edgeLight(), Pill), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = if (inverted) Color(0xFF111113) else p.text, modifier = Modifier.size(height * 0.58f))
-    }
-}
-
-/** "Keep · your vault · safe", with icon chips between the words. */
-@Composable
-fun HeroHeadline(modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.displayMedium) {
-    val p = Palette
-    val chipHeight = (style.fontSize.value * 0.98f).dp
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Keep", style = style, color = p.text)
-            IconChip(Icons.Rounded.Key, width = chipHeight * 1.3f, height = chipHeight)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            IconChip(Icons.Rounded.Password, width = chipHeight * 1.9f, height = chipHeight)
-            Text("Your Vault", style = style, color = if (p.dark) Color(0xFFD4D4D8) else Color(0xFF52525B))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Safe", style = style, color = p.text)
-            IconChip(Icons.Rounded.Lock, width = chipHeight, height = chipHeight)
-        }
-    }
-}
-
-/** A tall pill card with a lit disc on the left, e.g. "Generate strong passwords". */
-@Composable
-fun PromoCard(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val p = Palette
-    Row(modifier.fillMaxWidth().cardShape(RoundedCornerShape(Radius.large)).clickable(onClick = onClick).padding(Space.md),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(litFace(inverted = p.dark)).border(edgeLight(), CircleShape),
-            contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color(0xFF111113), modifier = Modifier.size(22.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.muted)
-        }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.muted, modifier = Modifier.padding(end = 4.dp))
     }
 }
 
@@ -417,6 +421,7 @@ fun PassSheet(onDismiss: () -> Unit, title: String, subtitle: String? = null, co
     val p = Palette
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.statusBarsPadding(),
         containerColor = p.surface, contentColor = p.text, scrimColor = Color.Black.copy(alpha = 0.65f),
         shape = RoundedCornerShape(topStart = Radius.large, topEnd = Radius.large), tonalElevation = 0.dp,
         dragHandle = { Box(Modifier.padding(vertical = Space.md).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(p.strong)) },

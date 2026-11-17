@@ -47,7 +47,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
@@ -144,8 +143,7 @@ fun VaultHome(store: PassStore) {
                     Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null)
                     Tab.SETTINGS -> SettingsScreen(store)
                     Tab.VAULT -> VaultPane(store, items, filter, { filter = it }, search, { search = it }, listState, selectedId,
-                                           { selectedId = it }, onEdit = { editing = it to it.payload.type },
-                                           onGenerator = { tab = Tab.GENERATOR })
+                                           { selectedId = it }, onEdit = { editing = it to it.payload.type })
                 }
             }
         }
@@ -282,7 +280,7 @@ private fun SidebarItem(label: String, icon: ImageVector, count: Int?, selected:
 @Composable
 private fun VaultPane(
     store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
-    listState: LazyListState, selectedId: String?, onSelectId: (String?) -> Unit, onEdit: (Item) -> Unit, onGenerator: () -> Unit,
+    listState: LazyListState, selectedId: String?, onSelectId: (String?) -> Unit, onEdit: (Item) -> Unit,
 ) {
     val selected = items.firstOrNull { it.id == selectedId }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -290,7 +288,7 @@ private fun VaultPane(
         val roomy = maxWidth >= 1000.dp
         val list = @Composable { modifier: Modifier ->
             ItemList(store, items, filter, onFilter, search, onSearch, listState, if (wide) selectedId else null, modifier,
-                     onSelect = { onSelectId(it.id) }, onGenerator = onGenerator)
+                     onSelect = { onSelectId(it.id) })
         }
         if (wide) {
             Row(Modifier.fillMaxSize()) {
@@ -319,7 +317,7 @@ private fun VaultPane(
 @Composable
 private fun ItemList(
     store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
-    listState: LazyListState, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit, onGenerator: () -> Unit,
+    listState: LazyListState, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit,
 ) {
     val syncError by store.syncError.collectAsState()
     val syncing by store.syncing.collectAsState()
@@ -361,13 +359,6 @@ private fun ItemList(
                     RoundAction(Icons.Outlined.Lock, "Lock", { store.lock() }, bordered = true)
                 }
             }
-            item {
-                if (home) HeroHeadline(Modifier.padding(top = Space.xs, bottom = Space.md))
-                else Column(Modifier.padding(top = Space.xs, bottom = Space.sm)) {
-                    Text(heading, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${visible.size} item${if (visible.size == 1) "" else "s"}", style = MaterialTheme.typography.bodyMedium, color = p.muted)
-                }
-            }
             item { SearchPill(search, onSearch, visible.size, filterActive = filter != Filter.All) { filtering = true } }
             if (filter != Filter.All) item {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
@@ -390,10 +381,6 @@ private fun ItemList(
                     }
                 }
             }
-            if (home && items.isNotEmpty()) item {
-                PromoCard(Icons.Rounded.AutoAwesome, "Make every password unique", "Open the generator · one tap to copy", onGenerator,
-                          Modifier.padding(vertical = Space.xs))
-            }
             if (visible.isEmpty()) {
                 item {
                     EmptyState(if (search.isBlank()) Icons.Rounded.Shield else Icons.Rounded.Search,
@@ -413,7 +400,7 @@ private fun ItemList(
                     }
                 }
                 item(key = "h-all") {
-                    SectionTitle(if (home) "All Items" else "Items", Modifier.padding(top = Space.sm), action = "${visible.size}")
+                    SectionTitle(if (home) "All Items" else heading, Modifier.padding(top = Space.sm), action = "${visible.size}")
                 }
                 items(visible, key = { "all-${it.id}" }) { item ->
                     ItemCard(item, item.id == selectedId, onCopy = copy) { onSelect(item) }

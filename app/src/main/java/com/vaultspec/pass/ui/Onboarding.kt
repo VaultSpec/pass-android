@@ -121,11 +121,8 @@ private fun Feature(icon: ImageVector, title: String, detail: String) {
 
 @Composable
 fun WelcomeScreen(onCreate: () -> Unit, onSignIn: () -> Unit) = FormPage {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
-        LogoCircle(40.dp)
-        Text("VaultSpec Pass", style = MaterialTheme.typography.titleLarge)
-    }
-    HeroHeadline(Modifier.padding(vertical = Space.sm), style = MaterialTheme.typography.displayLarge)
+    LogoBadge(64.dp)
+    Text("VaultSpec Pass", style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = Space.sm))
     Text("Logins, one-time codes, cards, API keys and notes, end-to-end encrypted. Only you can open your vault.",
          style = MaterialTheme.typography.bodyLarge, color = Palette.muted)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

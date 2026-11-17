@@ -240,7 +240,9 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Space.lg), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(top = Space.sm, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(Space.xl)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.lg)) {
-                    if (type == ItemType.LOGIN && title.isNotBlank()) Monogram(title, 72.dp) else TypeTile(type, 72.dp)
+                    if (type == ItemType.LOGIN) ServiceIcon(urls.toList() + title, 72.dp) {
+                        if (title.isNotBlank()) Monogram(title, 72.dp) else TypeTile(type, 72.dp)
+                    } else TypeTile(type, 72.dp)
                     Box(Modifier.fillMaxWidth()) {
                         if (title.isEmpty()) Text(if (type == ItemType.LOGIN) "Title (e.g. GitHub)" else "Title",
                                                   style = MaterialTheme.typography.displaySmall, color = colors.faint)
