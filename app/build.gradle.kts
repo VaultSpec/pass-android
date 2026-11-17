@@ -17,8 +17,8 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        // The API. Debug builds default to the local backend as the emulator sees it (10.0.2.2);
-        // override with -PapiBaseUrl=https://… .
+        // Production by default, debug builds too. Override with -PapiBaseUrl / -PcloudBaseUrl, or in debug builds
+        // with api.base.url / cloud.base.url in local.properties (emulator: http://10.0.2.2:8000 and :8080).
         val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: "https://pass-api.vaultspec.in"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         // VaultSpec Cloud, where accounts live (the authenticator's backend)
@@ -28,16 +28,15 @@ android {
 
     buildTypes {
         debug {
-            // A real phone can't see 10.0.2.2: put api.base.url=http://<mac-ip>:8000 in local.properties
             val localApiBaseUrl = rootProject.file("local.properties").takeIf { it.exists() }
                 ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
                 ?.getProperty("api.base.url")
-            val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: localApiBaseUrl ?: "http://10.0.2.2:8000"
+            val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?) ?: localApiBaseUrl ?: "https://pass-api.vaultspec.in"
             buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
             val localCloudBaseUrl = rootProject.file("local.properties").takeIf { it.exists() }
                 ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
                 ?.getProperty("cloud.base.url")
-            val cloudBaseUrl = (project.findProperty("cloudBaseUrl") as String?) ?: localCloudBaseUrl ?: "http://10.0.2.2:8080"
+            val cloudBaseUrl = (project.findProperty("cloudBaseUrl") as String?) ?: localCloudBaseUrl ?: "https://api.vaultspec.in"
             buildConfigField("String", "CLOUD_BASE_URL", "\"$cloudBaseUrl\"")
         }
         release {
