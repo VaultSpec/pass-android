@@ -1,6 +1,8 @@
 package com.vaultspec.pass.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +34,8 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -65,9 +69,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.vaultspec.pass.crypto.SshKeys
 import com.vaultspec.pass.data.CustomField
 import com.vaultspec.pass.data.FieldKind
 import com.vaultspec.pass.data.FieldSpec
@@ -97,13 +103,17 @@ private fun keyboardFor(kind: FieldKind, key: String = "") = when {
     else -> KeyboardType.Text
 }
 
-/** Which secrets get a "generate" button: things people choose, not numbers they're given. */
-private fun generatable(spec: FieldSpec) = spec.kind == FieldKind.CONCEALED && spec.key !in setOf("number", "cvv", "pin", "account_number")
+/**
+ * Which secrets get a "generate" button: things people choose, not numbers they're given. An SSH key's passphrase
+ * is the one its file was already encrypted with, so it isn't generated either (the key itself is, from the editor).
+ */
+private fun generatable(spec: FieldSpec) =
+    spec.kind == FieldKind.CONCEALED && spec.key !in setOf("number", "cvv", "pin", "account_number", "passphrase")
 
 private val placeholders = mapOf(
     "username" to "name@example.com", "totp" to "Setup key or otpauth:// link", "expiry" to "08/29", "key_type" to "Bearer, OAuth, Access Key…",
     "hostname" to "api.example.com", "db_type" to "PostgreSQL", "port" to "5432", "security" to "WPA3", "url" to "https://server.example.com",
-    "public_key" to "ssh-ed25519 AAAA…", "expires" to "YYYY-MM-DD", "birthday" to "YYYY-MM-DD", "issued" to "YYYY-MM-DD",
+    "private_key" to "-----BEGIN OPENSSH PRIVATE KEY-----", "passphrase" to "Only if the key file has one", "public_key" to "ssh-ed25519 AAAA…", "expires" to "YYYY-MM-DD", "birthday" to "YYYY-MM-DD", "issued" to "YYYY-MM-DD",
     "network" to "Ethereum", "address" to "0x…", "recovery_phrase" to "12 or 24 words", "imap_server" to "imap.example.com",
     "smtp_server" to "smtp.example.com", "email" to "name@example.com",
 )
@@ -156,6 +166,11 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // SSH keys: the public key filled in from the private key, so it can follow later edits until the user changes it
+    var autoPublicKey by remember { mutableStateOf("") }
+    var generatingKey by remember { mutableStateOf(false) }
+    var confirmReplaceKey by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val newFieldIds = remember { mutableStateListOf<String>() }
     val newSectionIds = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
@@ -168,6 +183,20 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
     fun set(target: Target, value: String) = when (target) {
         is Target.BuiltIn -> values[target.key] = value
         is Target.Custom -> custom.indexOfFirst { it.id == target.id }.takeIf { it >= 0 }?.let { custom[it] = custom[it].with(value = value) }
+    }
+
+    /** A new private key text: fill in the public key from it unless the user typed their own. */
+    fun setPrivateKey(input: String) {
+        val text = SshKeys.normalize(input)
+        values["private_key"] = text
+        val derived = runCatching { SshKeys.parse(text).publicKey }.getOrNull() ?: return
+        val public = values["public_key"].orEmpty()
+        if (public.isBlank() || public == autoPublicKey) { values["public_key"] = derived; autoPublicKey = derived }
+    }
+
+    val importKey = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        readKeyFile(context, uri).onSuccess { setPrivateKey(it); error = null }.onFailure { error = it.message }
     }
 
     fun current(target: Target) = when (target) {
@@ -192,7 +221,9 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
     val save = {
         working = true; error = null
         scope.launch {
-            runCatching { store.save(base.edited(title, values.toMap(), urls.toList(), notes, favorite, finalFields()), item, vaultId) }
+            // An SSH key's type is kept for display, read from its public key
+            val extra = if (type == ItemType.SSH_KEY) mapOf("key_type" to (SshKeys.keyType(values["public_key"].orEmpty()) ?: "")) else emptyMap()
+            runCatching { store.save(base.edited(title, values.toMap() + extra, urls.toList(), notes, favorite, finalFields()), item, vaultId) }
                 .onSuccess { onDone(it) }.onFailure { error = it.message }
             working = false
         }
@@ -252,17 +283,31 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
                     }
                 }
 
+                if (type == ItemType.SSH_KEY) {
+                    val hasKey = values["private_key"].orEmpty().isNotBlank()
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        SecondaryButton(if (hasKey) "New Key" else "Generate Key", {
+                            if (hasKey) confirmReplaceKey = true else generatingKey = true
+                        }, Modifier.weight(1f), icon = Icons.Rounded.Key)
+                        SecondaryButton("Import File", { importKey.launch(arrayOf("*/*")) }, Modifier.weight(1f), icon = Icons.Rounded.FileOpen)
+                    }
+                }
+
                 if (type.fields.isNotEmpty()) {
                     RowGroup(title = "Details") {
                         type.fields.forEachIndexed { i, spec ->
                             if (i > 0) RowDivider()
                             val value = values[spec.key].orEmpty()
-                            FormRow(spec.label, value, { values[spec.key] = it }, placeholder = placeholders[spec.key].orEmpty(),
+                            val onChange = { text: String -> if (type == ItemType.SSH_KEY && spec.key == "private_key") setPrivateKey(text) else values[spec.key] = text }
+                            FormRow(spec.label, value, onChange, placeholder = placeholders[spec.key].orEmpty(),
                                     secret = spec.kind.secret, multiline = spec.kind == FieldKind.MULTILINE || spec.kind == FieldKind.CONCEALED_MULTILINE,
                                     monospace = spec.kind == FieldKind.TOTP || spec.kind == FieldKind.CONCEALED_MULTILINE || spec.key == "public_key",
                                     keyboard = keyboardFor(spec.kind, spec.key)) {
                                 if (generatable(spec)) RoundAction(Icons.Rounded.Casino, "Generate ${spec.label}", { generateFor = Target.BuiltIn(spec.key) })
                                 if (spec.kind == FieldKind.DATE) RoundAction(Icons.Rounded.Event, "Pick a date", { pickDateFor = Target.BuiltIn(spec.key) })
+                            }
+                            if (type == ItemType.SSH_KEY && spec.key == "public_key") {
+                                SshKeyStatusLine(sshKeyStatus(values["private_key"].orEmpty(), value))
                             }
                             if (spec.key == "password" && value.isNotEmpty()) StrengthMeter(value, Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.md))
                             if (spec.kind == FieldKind.TOTP && value.isNotBlank() && OneTimeCode.parse(value) == null) {
@@ -393,6 +438,21 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
 
     pickMonthFor?.let { target ->
         MonthYearDialog(current(target), onPick = { set(target, it); pickMonthFor = null }, onDismiss = { pickMonthFor = null })
+    }
+
+    if (generatingKey) {
+        GenerateSshKeySheet(title.trim(), onDismiss = { generatingKey = false }) { pair ->
+            values["private_key"] = pair.privateKey
+            values["public_key"] = pair.publicKey
+            values["passphrase"] = ""
+            autoPublicKey = pair.publicKey
+            generatingKey = false
+        }
+    }
+
+    if (confirmReplaceKey) {
+        ConfirmDialog("Replace this key?", "The new key gets a new public key. Servers that trust the old one won't accept it until you add the new one.",
+                      "Replace", onConfirm = { confirmReplaceKey = false; generatingKey = true }, onDismiss = { confirmReplaceKey = false })
     }
 
     if (confirmDelete && item != null) {

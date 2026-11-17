@@ -3,6 +3,8 @@ package com.vaultspec.pass.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -48,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.vaultspec.pass.crypto.SshKeys
 import com.vaultspec.pass.data.FieldKind
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemPayload
@@ -91,6 +96,12 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
     if (!wide) BackHandler(onBack = onBack)
     val copy = { label: String, value: String -> copySensitive(context, scope, label, value); toast = "$label copied" }
     val groups = detailGroups(p)
+    var confirmExport by remember { mutableStateOf(false) }
+    val exportKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(p.text("private_key").toByteArray()) } }
+            .onSuccess { toast = "Private key saved" }.onFailure { toast = "Couldn't save the key" }
+    }
     val colors = Palette
     val scroll = rememberScrollState()
 
@@ -130,10 +141,22 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                             Text(p.notes, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth().padding(Space.lg))
                         }
                     }
-                    if (p.type == ItemType.SSH_KEY) ItemPayload.sshFingerprint(p.text("public_key"))?.let { fp ->
-                        RowGroup(title = "Fingerprint") {
-                            Text(fp, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace,
-                                 modifier = Modifier.clickable { copy("Fingerprint", fp) }.fillMaxWidth().padding(Space.lg))
+                    if (p.type == ItemType.SSH_KEY) {
+                        val publicKey = p.text("public_key")
+                        val fingerprint = SshKeys.fingerprint(publicKey)
+                        val info = SshKeys.describe(publicKey)
+                        if (info != null || fingerprint != null) RowGroup(title = "Key") {
+                            info?.let { DetailRow(DetailLine("ssh-type", "Type", it, FieldKind.TEXT), now, copy) }
+                            if (info != null && fingerprint != null) RowDivider()
+                            fingerprint?.let { DetailRow(DetailLine("ssh-fingerprint", "Fingerprint", it, FieldKind.TEXT), now, copy) }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                            if (publicKey.isNotBlank()) SecondaryButton("Share Public Key", {
+                                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, publicKey.trim())
+                                context.startActivity(Intent.createChooser(send, "Share public key"))
+                            }, Modifier.weight(1f), icon = Icons.Rounded.IosShare)
+                            if (p.text("private_key").isNotBlank()) SecondaryButton("Save Private Key", { confirmExport = true },
+                                                                                       Modifier.weight(1f), icon = Icons.Rounded.SaveAlt)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -142,6 +165,14 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                     }
                 }
             }
+        }
+        if (confirmExport) {
+            ConfirmDialog("Save the private key to a file?",
+                          "Anyone who gets the file can use this key. It's saved without the vault's encryption" +
+                              (if (p.text("passphrase").isNotBlank()) " (the key's own passphrase still protects it)." else ".") +
+                              " Delete it when you're done.",
+                          "Save", onConfirm = { confirmExport = false; exportKey.launch(sshKeyFileName(p.text("public_key"))) },
+                          onDismiss = { confirmExport = false })
         }
         PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LocalNavClearance.current + Space.lg))
     }
