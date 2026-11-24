@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Warning
@@ -155,6 +156,7 @@ val ItemType.icon: ImageVector
         ItemType.PASSPORT -> Icons.Rounded.FlightTakeoff
         ItemType.DRIVER_LICENSE -> Icons.Rounded.DirectionsCar
         ItemType.MEMBERSHIP -> Icons.Rounded.CardMembership
+        ItemType.ONE_TIME_CODE -> Icons.Rounded.Timer
         ItemType.OTHER -> Icons.Rounded.Category
     }
 
@@ -178,6 +180,7 @@ val ItemType.tint: Color
         ItemType.PASSPORT -> Color(0xFFC084FC)
         ItemType.DRIVER_LICENSE -> Color(0xFF4ADE80)
         ItemType.MEMBERSHIP -> Color(0xFFFB7185)
+        ItemType.ONE_TIME_CODE -> Color(0xFF5EEAD4)
         ItemType.OTHER -> Color(0xFFA1A1AA)
     }
 
@@ -200,12 +203,13 @@ val ItemType.blurb: String
         ItemType.PASSPORT -> "Passport number and dates"
         ItemType.DRIVER_LICENSE -> "License number, class and expiry"
         ItemType.MEMBERSHIP -> "Loyalty, gym or club membership"
+        ItemType.ONE_TIME_CODE -> "Two-factor codes for an account"
         ItemType.OTHER -> ""
     }
 
 /** How the "New Item" sheet groups the types. Every creatable type appears once. */
 val newItemGroups: List<Pair<String, List<ItemType>>> = listOf(
-    "Popular" to listOf(ItemType.LOGIN, ItemType.PASSWORD, ItemType.NOTE, ItemType.API_CREDENTIAL),
+    "Popular" to listOf(ItemType.LOGIN, ItemType.PASSWORD, ItemType.NOTE, ItemType.ONE_TIME_CODE, ItemType.API_CREDENTIAL),
     "Finance" to listOf(ItemType.CARD, ItemType.BANK_ACCOUNT, ItemType.CRYPTO_WALLET),
     "Identity" to listOf(ItemType.IDENTITY, ItemType.PASSPORT, ItemType.DRIVER_LICENSE, ItemType.MEMBERSHIP),
     "Infrastructure" to listOf(ItemType.SERVER, ItemType.DATABASE, ItemType.SSH_KEY, ItemType.WIFI, ItemType.EMAIL_ACCOUNT,
@@ -516,6 +520,17 @@ fun ConfirmDialog(title: String, message: String, action: String, onConfirm: () 
                 modifier = Modifier.border(edgeLight(), RoundedCornerShape(Radius.large)),
                 confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text(action, color = Danger) } },
                 dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.muted) } })
+}
+
+/** A message with a single OK. */
+@Composable
+fun InfoDialog(title: String, message: String, onDismiss: () -> Unit) {
+    val p = Palette
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+                text = { Text(message, style = MaterialTheme.typography.bodyMedium, color = p.muted) },
+                containerColor = p.surface, shape = RoundedCornerShape(Radius.large), tonalElevation = 0.dp,
+                modifier = Modifier.border(edgeLight(), RoundedCornerShape(Radius.large)),
+                confirmButton = { TextButton(onClick = onDismiss) { Text("OK", color = p.text) } })
 }
 
 // ─── Inputs ──────────────────────────────────────────────────────────────────

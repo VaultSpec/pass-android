@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
@@ -140,7 +141,7 @@ private data class SectionDraft(val id: String, val name: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?) -> Unit) {
+fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: String? = null, onDone: (Item?) -> Unit) {
     val base = item?.payload ?: ItemPayload.new(type)
     val vaults by store.vaults.collectAsState()
     var title by remember { mutableStateOf(base.title) }
@@ -193,6 +194,26 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
         is Target.Custom -> custom.indexOfFirst { it.id == target.id }.takeIf { it >= 0 }?.let { custom[it] = custom[it].with(value = value) }
     }
 
+    /** A scanned or pasted setup: fills the field, then the item's blank name fields from the link's label. */
+    fun applyCode(target: Target, link: String) {
+        set(target, link)
+        if (!link.trim().startsWith("otpauth://", ignoreCase = true)) return
+        val (issuer, account) = OneTimeCode.label(link)
+        if (type == ItemType.ONE_TIME_CODE) {
+            if (values["issuer"].isNullOrBlank() && issuer.isNotBlank()) values["issuer"] = issuer
+        } else if (title.isBlank() && issuer.isNotBlank()) title = issuer
+        if (type.fields.any { it.key == "username" } && values["username"].isNullOrBlank() && account.isNotBlank()) values["username"] = account
+    }
+    remember { codeLink?.let { applyCode(Target.BuiltIn("totp"), it) }; true }
+    var scanFor by remember { mutableStateOf<Target?>(null) }
+    var scanSheet by remember { mutableStateOf(false) }
+    val scanner = rememberCodeScanner(onResult = { link -> scanFor?.let { applyCode(it, link) }; scanFor = null },
+                                      onError = { error = it; scanFor = null })
+
+    /** Why the item's one-time code setups can't be saved, if one can't. */
+    fun codeProblem(): String? = (type.fields.filter { it.kind == FieldKind.TOTP }.map { values[it.key].orEmpty() } +
+                                  custom.filter { it.kind == FieldKind.TOTP }.map { it.value }).firstNotNullOfOrNull(OneTimeCode::problem)
+
     /** A new private key text: fill in the public key from it unless the user typed their own. */
     fun setPrivateKey(input: String) {
         val text = SshKeys.normalize(input)
@@ -234,8 +255,10 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
             .map { it.with(section = names[fieldSection[it.id]].orEmpty()) }
     }
 
-    val canSave = !working && (title.isNotBlank() || urls.any { it.isNotBlank() })
-    val save = {
+    val canSave = !working && (title.isNotBlank() || urls.any { it.isNotBlank() } ||
+        (type == ItemType.ONE_TIME_CODE && (values["issuer"].orEmpty().isNotBlank() || values["totp"].orEmpty().isNotBlank())))
+    val save = save@{
+        codeProblem()?.let { error = it; return@save }
         working = true; error = null
         scope.launch {
             // An SSH key's type is kept for display, read from its public key
@@ -269,14 +292,15 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
                         }
                     }) {
                 if (field.kind == FieldKind.CONCEALED) RoundAction(Icons.Rounded.Casino, "Generate", { generateFor = Target.Custom(field.id) })
+                if (field.kind == FieldKind.TOTP) RoundAction(Icons.Rounded.QrCodeScanner, "Scan QR code", { scanFor = Target.Custom(field.id); scanSheet = true })
                 if (field.kind == FieldKind.DATE) RoundAction(Icons.Rounded.Event, "Pick a date", { pickDateFor = Target.Custom(field.id) })
                 if (field.kind == FieldKind.MONTH_YEAR) RoundAction(Icons.Rounded.CalendarMonth, "Pick a month", { pickMonthFor = Target.Custom(field.id) })
                 RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove field", {
                     custom.removeAll { it.id == field.id }; fieldSection.remove(field.id)
                 })
             }
-            if (field.kind == FieldKind.TOTP && field.value.isNotBlank() && OneTimeCode.parse(field.value) == null) {
-                Box(Modifier.padding(start = 14.dp, bottom = 10.dp)) { ErrorText("That isn't a valid setup key.") }
+            if (field.kind == FieldKind.TOTP && OneTimeCode.problem(field.value) != null) {
+                Box(Modifier.padding(start = 14.dp, bottom = 10.dp)) { ErrorText(OneTimeCode.problem(field.value)) }
             }
             LaunchedEffect(field.id) { if (field.id in newFieldIds) { runCatching { labelFocus.requestFocus() }; newFieldIds.remove(field.id) } }
         } }
@@ -327,13 +351,16 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
                                     keyboard = keyboardFor(spec.kind, spec.key)) {
                                 if (generatable(spec)) RoundAction(Icons.Rounded.Casino, "Generate ${spec.label}", { generateFor = Target.BuiltIn(spec.key) })
                                 if (spec.kind == FieldKind.DATE) RoundAction(Icons.Rounded.Event, "Pick a date", { pickDateFor = Target.BuiltIn(spec.key) })
+                                if (spec.kind == FieldKind.TOTP) RoundAction(Icons.Rounded.QrCodeScanner, "Scan QR code", {
+                                    scanFor = Target.BuiltIn(spec.key); scanSheet = true
+                                })
                             }
                             if (type == ItemType.SSH_KEY && spec.key == "public_key") {
                                 SshKeyStatusLine(sshKeyStatus(values["private_key"].orEmpty(), value))
                             }
                             if (spec.key == "password" && value.isNotEmpty()) StrengthMeter(value, Modifier.padding(start = Space.lg, end = Space.lg, bottom = Space.md))
-                            if (spec.kind == FieldKind.TOTP && value.isNotBlank() && OneTimeCode.parse(value) == null) {
-                                Box(Modifier.padding(start = 14.dp, bottom = 10.dp)) { ErrorText("That isn't a valid setup key.") }
+                            if (spec.kind == FieldKind.TOTP && OneTimeCode.problem(value) != null) {
+                                Box(Modifier.padding(start = 14.dp, bottom = 10.dp)) { ErrorText(OneTimeCode.problem(value)) }
                             }
                         }
                     }
@@ -450,6 +477,7 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, onDone: (Item?
         }
     }
 
+    if (scanSheet) ScanCodeSheet(scanner, onDismiss = { scanSheet = false })
     pickDateFor?.let { target ->
         val initial = runCatching { LocalDate.parse(current(target)).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
         val state = rememberDatePickerState(initialSelectedDateMillis = initial)

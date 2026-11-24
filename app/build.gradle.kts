@@ -91,6 +91,15 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
 
+    // Passkey and password provider for Credential Manager (Android 14+)
+    implementation("androidx.credentials:credentials:1.5.0")
+
+    // One-time code QR codes: the camera in the app (CameraX), read with ZXing, as are screenshots
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("com.google.zxing:core:3.5.3")
+
     // Argon2id, ML-KEM, ML-DSA, Ed25519, X25519, HKDF, SHA-3
     implementation("org.bouncycastle:bcprov-jdk18on:1.86")
 

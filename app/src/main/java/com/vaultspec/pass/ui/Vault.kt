@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -93,7 +94,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    VAULT("Vault", Icons.Rounded.Home), GENERATOR("Generator", Icons.Rounded.Password), SETTINGS("Settings", Icons.Rounded.Person)
+    VAULT("Vault", Icons.Rounded.Home), CODES("Codes", Icons.Rounded.Timer), GENERATOR("Generator", Icons.Rounded.Password), SETTINGS("Settings", Icons.Rounded.Person)
 }
 
 /** A category in the list: everything, favourites, or one item type. */
@@ -126,13 +127,28 @@ fun VaultHome(store: PassStore) {
     var tab by rememberSaveable { mutableStateOf(Tab.VAULT) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Pair<Item?, ItemType>?>(null) }
+    // A scanned, pasted or opened otpauth:// link for a new One-Time Code item
+    var codeLink by remember { mutableStateOf<String?>(null) }
+    var scanSheet by remember { mutableStateOf(false) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    val scanner = rememberCodeScanner(onResult = { codeLink = it; editing = null to ItemType.ONE_TIME_CODE }, onError = { scanError = it })
+    val pendingLink by store.pendingCodeSetup.collectAsState()
+    LaunchedEffect(pendingLink) {
+        val link = pendingLink ?: return@LaunchedEffect
+        store.pendingCodeSetup.value = null
+        val problem = OneTimeCode.problem(link)
+        if (problem != null) scanError = problem else { codeLink = link; editing = null to ItemType.ONE_TIME_CODE }
+    }
     var creating by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf<Filter>(Filter.All) }
     var search by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     editing?.let { (item, type) ->
-        ItemEditScreen(store, item, type, onDone = { saved -> saved?.let { selectedId = it.id }; editing = null })
+        ItemEditScreen(store, item, type, codeLink = codeLink, onDone = { saved ->
+            saved?.let { selectedId = it.id; if (it.payload.type == ItemType.ONE_TIME_CODE) tab = Tab.CODES }
+            editing = null; codeLink = null
+        })
         return
     }
     if (managingVaults) {
@@ -147,6 +163,7 @@ fun VaultHome(store: PassStore) {
         val content = @Composable { modifier: Modifier ->
             Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
                 when (tab) {
+                    Tab.CODES -> CodesScreen(store, onOpen = { tab = Tab.VAULT; selectedId = it.id }, onAdd = { scanSheet = true })
                     Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null)
                     Tab.SETTINGS -> SettingsScreen(store)
                     Tab.VAULT -> VaultPane(store, items, filter, { filter = it }, search, { search = it }, listState, selectedId,
@@ -176,6 +193,10 @@ fun VaultHome(store: PassStore) {
         }
     }
 
+    if (scanSheet) ScanCodeSheet(scanner, onDismiss = { scanSheet = false })
+    scanError?.let { message ->
+        InfoDialog("Can't add this code", message, onDismiss = { scanError = null })
+    }
     if (creating) NewItemSheet(onDismiss = { creating = false }, onPick = { creating = false; editing = null to it })
 }
 

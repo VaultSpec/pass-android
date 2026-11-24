@@ -1,6 +1,7 @@
 package com.vaultspec.pass
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -44,6 +45,7 @@ class MainActivity : FragmentActivity() {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
 
+        takeCodeLink(intent)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {
                 backgroundedAt = SystemClock.elapsedRealtime()
@@ -75,5 +77,16 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeCodeLink(intent)
+    }
+
+    /** An otpauth:// link from a browser or another app becomes a new One-Time Code once the vault is open. */
+    private fun takeCodeLink(intent: Intent?) {
+        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return
+        if (link.startsWith("otpauth", ignoreCase = true)) store.pendingCodeSetup.value = link
     }
 }

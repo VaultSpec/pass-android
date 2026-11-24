@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -60,6 +62,7 @@ import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
+import com.vaultspec.pass.data.Passkey
 import com.vaultspec.pass.data.PassStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,6 +110,7 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
     val colors = Palette
     val scroll = rememberScrollState()
     var moving by remember { mutableStateOf(false) }
+    var removingPasskey by remember { mutableStateOf<Passkey?>(null) }
     var openingId by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf<Attachment?>(null) }
     val canMove = vault?.canEdit == true && vaults.any { it.canEdit && it.id != item.vaultId }
@@ -162,6 +166,14 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                             }
                         }
                     }
+                    if (p.passkeys.isNotEmpty()) {
+                        RowGroup(title = "Passkeys") {
+                            p.passkeys.forEachIndexed { i, key ->
+                                if (i > 0) RowDivider()
+                                PasskeyRow(key, canEdit = vault?.canEdit == true, onRemove = { removingPasskey = key })
+                            }
+                        }
+                    }
                     if (p.attachments.isNotEmpty()) {
                         RowGroup(title = "Files") {
                             p.attachments.forEachIndexed { i, file ->
@@ -213,8 +225,35 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                           "Save", onConfirm = { confirmExport = false; exportKey.launch(sshKeyFileName(p.text("public_key"))) },
                           onDismiss = { confirmExport = false })
         }
+        removingPasskey?.let { key ->
+            ConfirmDialog("Remove this passkey?", "You won't be able to sign in to ${key.rpId} with it. Make sure the account has another way in.",
+                          "Remove", onConfirm = {
+                              removingPasskey = null
+                              scope.launch {
+                                  runCatching { store.save(p.withPasskeys(p.passkeys.filter { it.id != key.id }), item, item.vaultId) }
+                                      .onSuccess { toast = "Passkey removed" }.onFailure { toast = it.message }
+                              }
+                          }, onDismiss = { removingPasskey = null })
+        }
         if (moving) MoveItemSheet(store, item, onDismiss = { moving = false }, onMoved = { moving = false; onMoved(it) })
         PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LocalNavClearance.current + Space.lg))
+    }
+}
+
+@Composable
+private fun PasskeyRow(key: Passkey, canEdit: Boolean, onRemove: () -> Unit) {
+    val colors = Palette
+    Row(Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.sm, top = 14.dp, bottom = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        Icon(Icons.Rounded.Key, null, tint = colors.muted, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(key.rpName.ifBlank { key.rpId }, style = MaterialTheme.typography.bodyLarge)
+            val created = runCatching { java.time.Instant.parse(key.created).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) }.getOrNull()
+            Text(listOfNotNull(key.userName.ifBlank { null }, created?.let { "Created $it" }).joinToString(" · ").ifBlank { key.rpId },
+                 style = MaterialTheme.typography.bodySmall, color = colors.muted)
+        }
+        if (canEdit) RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove passkey", onRemove)
     }
 }
 

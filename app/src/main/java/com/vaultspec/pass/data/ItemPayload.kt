@@ -114,6 +114,10 @@ enum class ItemType(val wire: String, val label: String, val fields: List<FieldS
         FieldSpec("member_id", "Member ID", FieldKind.TEXT), FieldSpec("pin", "PIN", FieldKind.CONCEALED),
         FieldSpec("expires", "Expires", FieldKind.DATE),
     )),
+    ONE_TIME_CODE("one_time_code", "One-Time Code", listOf(
+        FieldSpec("issuer", "Issuer", FieldKind.TEXT), FieldSpec("username", "Account", FieldKind.TEXT),
+        FieldSpec("totp", "One-Time Password", FieldKind.TOTP),
+    )),
     /** A type from a newer app. Shown with its notes and custom fields; its "type" is kept as it was. */
     OTHER("", "Item", emptyList());
 
@@ -185,7 +189,28 @@ data class ItemPayload(val fields: JsonObject) {
             .takeIf { it.isNotBlank() }
 
     val displayTitle: String
-        get() = title.ifBlank { urls.firstOrNull()?.let { host(it) } ?: type.label }
+        get() = title.ifBlank {
+            text("issuer").takeIf { type == ItemType.ONE_TIME_CODE && it.isNotBlank() }
+                ?: urls.firstOrNull()?.let { host(it) } ?: type.label
+        }
+
+    /** Passkeys on a login (protocol §6, Passkeys). */
+    val passkeys: List<Passkey>
+        get() = (fields["passkeys"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(Passkey::parse) } ?: emptyList()
+
+    fun withPasskeys(keys: List<Passkey>) =
+        ItemPayload(JsonObject(if (keys.isEmpty()) fields - "passkeys" else fields + ("passkeys" to JsonArray(keys.map { it.raw }))))
+
+    /** Every working one-time code: the built-in one (types that have it), then custom fields. */
+    val oneTimeCodes: List<Triple<String, String, OneTimeCode>>
+        get() {
+            val out = mutableListOf<Triple<String, String, OneTimeCode>>()
+            if (type.fields.any { it.key == "totp" }) OneTimeCode.parse(totp)?.let { out += Triple("totp", "One-Time Password", it) }
+            customFields.filter { it.kind == FieldKind.TOTP }.forEach { f ->
+                OneTimeCode.parse(f.value)?.let { out += Triple(f.id, f.label.ifBlank { "One-Time Password" }, it) }
+            }
+            return out
+        }
 
     val subtitle: String
         get() = when (type) {
@@ -205,6 +230,7 @@ data class ItemPayload(val fields: JsonObject) {
             ItemType.PASSPORT -> listOf(text("full_name"), text("nationality")).filter { it.isNotEmpty() }.joinToString(" · ")
             ItemType.DRIVER_LICENSE -> listOf(text("full_name"), text("license_class")).filter { it.isNotEmpty() }.joinToString(" · ")
             ItemType.MEMBERSHIP -> listOf(text("organization"), text("member_id")).filter { it.isNotEmpty() }.joinToString(" · ")
+            ItemType.ONE_TIME_CODE -> username.ifBlank { text("issuer") }
             ItemType.NOTE, ItemType.OTHER -> ""
         }.ifEmpty { notes.take(60).replace('\n', ' ') }
 

@@ -125,6 +125,27 @@ fun SettingsScreen(store: PassStore) {
                     RowDivider()
                     Action("Lock Now", Icons.Outlined.Lock) { store.lock() }
                 }
+                RowGroup(title = "AutoFill") {
+                    val autofill = remember { context.getSystemService(android.view.autofill.AutofillManager::class.java) }
+                    if (android.os.Build.VERSION.SDK_INT >= 34) {
+                        Action("Passkeys & Passwords", Icons.Outlined.Key, detail = "Other apps") {
+                            val intent = android.content.Intent("android.settings.CREDENTIAL_PROVIDER")
+                                .setData(android.net.Uri.parse("package:${context.packageName}"))
+                            runCatching { context.startActivity(intent) }
+                        }
+                        RowDivider()
+                    }
+                    Action("Fill Codes & Logins", Icons.Outlined.Timer,
+                           detail = if (autofill?.hasEnabledAutofillServices() == true) "On" else "Off") {
+                        val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
+                            .setData(android.net.Uri.parse("package:${context.packageName}"))
+                        runCatching { context.startActivity(intent) }
+                    }
+                    Text(if (android.os.Build.VERSION.SDK_INT >= 34)
+                             "Turn on VaultSpec Pass for passkeys and passwords in other apps and browsers, and as the autofill service to fill one-time codes."
+                         else "Make VaultSpec Pass the autofill service to fill logins and one-time codes in other apps.",
+                         style = MaterialTheme.typography.bodySmall, color = colors.muted, modifier = Modifier.padding(Space.lg))
+                }
                 RowGroup(title = "Encryption") {
                     Column(Modifier.fillMaxWidth().clickable { copySensitive(context, scope, "Key fingerprint", store.fingerprint) }.padding(Space.lg),
                            verticalArrangement = Arrangement.spacedBy(6.dp)) {

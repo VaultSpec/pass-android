@@ -83,6 +83,8 @@ class PassStore(context: Context) {
     val syncError: StateFlow<String?> = _syncError.asStateFlow()
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+    /** An otpauth:// link opened from another app, waiting for the vault to be unlocked. */
+    val pendingCodeSetup = MutableStateFlow<String?>(null)
 
     var email: String = account?.email ?: ""
         private set

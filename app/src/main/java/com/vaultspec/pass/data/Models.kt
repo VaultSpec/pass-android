@@ -130,6 +130,7 @@ class OneTimeCode private constructor(private val secret: ByteArray, val digits:
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return null
             return if (trimmed.startsWith("otpauth://", ignoreCase = true)) {
+                if (!trimmed.startsWith("otpauth://totp", ignoreCase = true)) return null
                 val query = runCatching { URI(trimmed).rawQuery }.getOrNull() ?: return null
                 val params = query.split("&").mapNotNull { part ->
                     part.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0].lowercase() to java.net.URLDecoder.decode(it[1], "UTF-8") }
@@ -142,6 +143,31 @@ class OneTimeCode private constructor(private val secret: ByteArray, val digits:
             } else {
                 Base32.decode(trimmed)?.takeIf { it.isNotEmpty() }?.let { OneTimeCode(it, 6, 30, "HmacSHA1") }
             }
+        }
+
+        /** Why [text] can't be used, or null when it can (or is blank). */
+        fun problem(text: String): String? {
+            val t = text.trim().lowercase()
+            return when {
+                t.isEmpty() -> null
+                t.startsWith("otpauth-migration://") -> "This is a Google Authenticator export. Export the accounts one at a time instead."
+                t.startsWith("otpauth://hotp") -> "Counter-based (HOTP) codes aren't supported. Only time-based codes are."
+                parse(text) == null -> "This isn't a setup key or otpauth:// link."
+                else -> null
+            }
+        }
+
+        /** Issuer and account name from an otpauth:// link. */
+        fun label(link: String): Pair<String, String> {
+            val uri = runCatching { URI(link.trim()) }.getOrNull() ?: return "" to ""
+            val path = (uri.path ?: "").trimStart('/')
+            val issuerParam = (uri.rawQuery ?: "").split("&").firstNotNullOfOrNull { part ->
+                part.split("=", limit = 2).takeIf { it.size == 2 && it[0].equals("issuer", true) }
+                    ?.let { java.net.URLDecoder.decode(it[1], "UTF-8") }
+            }
+            val colon = path.indexOf(':')
+            return if (colon >= 0) (issuerParam ?: path.substring(0, colon)).trim() to path.substring(colon + 1).trim()
+            else (issuerParam ?: "").trim() to path.trim()
         }
 
         fun formatted(code: String) = if (code.length >= 6) code.substring(0, code.length / 2) + " " + code.substring(code.length / 2) else code
@@ -163,5 +189,40 @@ object Base32 {
             if (bits >= 8) { out.write((buffer shr (bits - 8)) and 0xFF); bits -= 8 }
         }
         return out.toByteArray()
+    }
+}
+
+/** A passkey on a login (protocol §6, Passkeys). Keys this version doesn't know are kept in [raw]. */
+data class Passkey(val raw: JsonObject) {
+    private fun text(k: String) = (raw[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content ?: ""
+    val id get() = text("id").ifEmpty { credentialId }
+    val credentialId get() = text("credential_id")
+    val rpId get() = text("rp_id")
+    val rpName get() = text("rp_name")
+    val userHandle get() = text("user_handle")
+    val userName get() = text("user_name")
+    val userDisplayName get() = text("user_display_name")
+    /** base64url PKCS#8 DER of the P-256 private key. */
+    val key get() = text("key")
+    val created get() = text("created")
+
+    companion object {
+        fun parse(raw: JsonObject) = Passkey(raw).takeIf { it.credentialId.isNotEmpty() && it.rpId.isNotEmpty() && it.key.isNotEmpty() }
+
+        fun new(credentialId: String, rpId: String, rpName: String, userHandle: String, userName: String,
+                userDisplayName: String, key: String): Passkey {
+            val map = mutableMapOf<String, kotlinx.serialization.json.JsonElement>(
+                "id" to kotlinx.serialization.json.JsonPrimitive(java.util.UUID.randomUUID().toString()),
+                "credential_id" to kotlinx.serialization.json.JsonPrimitive(credentialId),
+                "rp_id" to kotlinx.serialization.json.JsonPrimitive(rpId),
+                "user_handle" to kotlinx.serialization.json.JsonPrimitive(userHandle),
+                "user_name" to kotlinx.serialization.json.JsonPrimitive(userName),
+                "key" to kotlinx.serialization.json.JsonPrimitive(key),
+                "created" to kotlinx.serialization.json.JsonPrimitive(java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()),
+            )
+            if (rpName.isNotBlank()) map["rp_name"] = kotlinx.serialization.json.JsonPrimitive(rpName)
+            if (userDisplayName.isNotBlank()) map["user_display_name"] = kotlinx.serialization.json.JsonPrimitive(userDisplayName)
+            return Passkey(JsonObject(map))
+        }
     }
 }
