@@ -118,6 +118,9 @@ enum class ItemType(val wire: String, val label: String, val fields: List<FieldS
         FieldSpec("issuer", "Issuer", FieldKind.TEXT), FieldSpec("username", "Account", FieldKind.TEXT),
         FieldSpec("totp", "One-Time Password", FieldKind.TOTP),
     )),
+    ENVIRONMENT("environment", "Environment", listOf(
+        FieldSpec("project", "Project", FieldKind.TEXT), FieldSpec("stage", "Stage", FieldKind.TEXT),
+    )),
     /** A type from a newer app. Shown with its notes and custom fields; its "type" is kept as it was. */
     OTHER("", "Item", emptyList());
 
@@ -231,6 +234,9 @@ data class ItemPayload(val fields: JsonObject) {
             ItemType.DRIVER_LICENSE -> listOf(text("full_name"), text("license_class")).filter { it.isNotEmpty() }.joinToString(" · ")
             ItemType.MEMBERSHIP -> listOf(text("organization"), text("member_id")).filter { it.isNotEmpty() }.joinToString(" · ")
             ItemType.ONE_TIME_CODE -> username.ifBlank { text("issuer") }
+            ItemType.ENVIRONMENT -> variables.size.let { n ->
+                listOf(text("stage"), if (n == 0) "" else "$n variable${if (n == 1) "" else "s"}").filter { it.isNotEmpty() }.joinToString(" · ")
+            }
             ItemType.NOTE, ItemType.OTHER -> ""
         }.ifEmpty { notes.take(60).replace('\n', ' ') }
 
