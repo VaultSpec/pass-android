@@ -64,6 +64,7 @@ import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
 import com.vaultspec.pass.data.Passkey
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.variables
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -84,7 +85,11 @@ private fun detailGroups(p: ItemPayload): List<Pair<String?, List<DetailLine>>> 
         (name.ifEmpty { "Other Fields" } as String?) to fields.filter { it.value.isNotEmpty() }
             .map { DetailLine(it.id, it.label.ifBlank { it.kind.label }, it.value, it.kind) }
     }
-    return (listOf(null to builtIn, "Websites" to websites) + sections).filter { it.second.isNotEmpty() }
+    // An Environment's variables: hidden ones reveal like passwords.
+    val variables = if (p.type == ItemType.ENVIRONMENT) p.variables.map {
+        DetailLine("env:${it.key}", it.key, it.value, if (it.secret) FieldKind.CONCEALED else FieldKind.TEXT)
+    } else emptyList()
+    return (listOf(null to builtIn, "Variables" to variables, "Websites" to websites) + sections).filter { it.second.isNotEmpty() }
 }
 
 @Composable

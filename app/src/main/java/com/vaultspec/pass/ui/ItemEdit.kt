@@ -30,14 +30,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ViewAgenda
@@ -72,13 +74,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.crypto.SshKeys
 import com.vaultspec.pass.data.Attachment
 import com.vaultspec.pass.data.CustomField
-import com.vaultspec.pass.data.formatBytes
+import com.vaultspec.pass.data.EnvVariable
 import com.vaultspec.pass.data.FieldKind
 import com.vaultspec.pass.data.FieldSpec
 import com.vaultspec.pass.data.Item
@@ -86,9 +89,9 @@ import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
 import com.vaultspec.pass.data.PassStore
-import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import com.vaultspec.pass.data.formatBytes
+import com.vaultspec.pass.data.variables
+import com.vaultspec.pass.data.withVariables
 import java.time.Instant
 import java.time.LocalDate
 import java.time.Month
@@ -97,6 +100,12 @@ import java.time.ZoneOffset
 import java.time.format.TextStyle
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** An Environment variable being edited. */
+private data class VariableDraft(val id: String, val variable: EnvVariable)
 
 private fun keyboardFor(kind: FieldKind, key: String = "") = when {
     key in setOf("number", "port") || kind == FieldKind.NUMBER -> KeyboardType.Number
@@ -161,6 +170,8 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
         }
     }
     var notes by remember { mutableStateOf(base.notes) }
+    // An Environment's variables while edited; each row keeps an id while its name is typed.
+    val variables = remember { base.variables.map { VariableDraft(UUID.randomUUID().toString(), it) }.toMutableStateList() }
     var favorite by remember { mutableStateOf(base.favorite) }
     var vaultId by remember {
         mutableStateOf(item?.vaultId ?: store.selectedVault.value?.takeIf { id -> vaults.any { it.id == id && it.canEdit } }
@@ -259,13 +270,15 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
         (type == ItemType.ONE_TIME_CODE && (values["issuer"].orEmpty().isNotBlank() || values["totp"].orEmpty().isNotBlank())))
     val save = save@{
         codeProblem()?.let { error = it; return@save }
+        if (type == ItemType.ENVIRONMENT) EnvVariable.keysProblem(variables.map { it.variable.key })?.let { error = it; return@save }
         working = true; error = null
         scope.launch {
             // An SSH key's type is kept for display, read from its public key
             val extra = if (type == ItemType.SSH_KEY) mapOf("key_type" to (SshKeys.keyType(values["public_key"].orEmpty()) ?: "")) else emptyMap()
             val removed = base.attachments.filter { old -> keptFiles.none { it.id == old.id } }
             runCatching {
-                store.save(base.edited(title, values.toMap() + extra, urls.toList(), notes, favorite, finalFields()), item, vaultId,
+                val edited = base.edited(title, values.toMap() + extra, urls.toList(), notes, favorite, finalFields())
+                store.save(if (type == ItemType.ENVIRONMENT) edited.withVariables(variables.map { it.variable }) else edited, item, vaultId,
                            newFiles.toList(), removed)
             }
                 .onSuccess { onDone(it) }.onFailure { error = it.message }
@@ -377,6 +390,32 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                         }
                         RowDivider(inset = 0.dp)
                         AddRow("Add Website") { urls.add("") }
+                    }
+                }
+
+                if (type == ItemType.ENVIRONMENT) {
+                    RowGroup(title = "Variables") {
+                        variables.forEachIndexed { n, draft -> key(draft.id) {
+                            if (n > 0) RowDivider()
+                            val v = draft.variable
+                            val update = { changed: EnvVariable -> variables.indexOfFirst { it.id == draft.id }.takeIf { it >= 0 }?.let { variables[it] = draft.copy(variable = changed) } }
+                            FormRow(v.key, v.value, { update(v.copy(value = it)) }, placeholder = "value", secret = v.secret, monospace = true,
+                                    labelEditor = {
+                                        BasicTextField(v.key, { update(v.copy(key = it.trim())) }, singleLine = true, cursorBrush = SolidColor(Accent),
+                                                       textStyle = MaterialTheme.typography.labelMedium.copy(color = colors.muted, fontFamily = FontFamily.Monospace),
+                                                       decorationBox = { inner -> if (v.key.isEmpty()) Text("NAME", style = MaterialTheme.typography.labelMedium, color = colors.faint); inner() },
+                                                       modifier = Modifier.fillMaxWidth())
+                                    }) {
+                                RoundAction(if (v.secret) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                            if (v.secret) "Hidden. Show it plainly" else "Shown plainly. Hide it", { update(v.copy(secret = !v.secret)) })
+                                RoundAction(Icons.Rounded.RemoveCircleOutline, "Remove variable", { variables.removeAll { it.id == draft.id } })
+                            }
+                        } }
+                        EnvVariable.keysProblem(variables.map { it.variable.key })?.let {
+                            Box(Modifier.padding(start = 14.dp, bottom = 10.dp)) { ErrorText(it) }
+                        }
+                        if (variables.isNotEmpty()) RowDivider(inset = 0.dp)
+                        AddRow("Add Variable") { variables.add(VariableDraft(UUID.randomUUID().toString(), EnvVariable("", "", true))) }
                     }
                 }
 

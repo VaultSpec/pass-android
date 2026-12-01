@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Api
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -157,6 +158,7 @@ val ItemType.icon: ImageVector
         ItemType.DRIVER_LICENSE -> Icons.Rounded.DirectionsCar
         ItemType.MEMBERSHIP -> Icons.Rounded.CardMembership
         ItemType.ONE_TIME_CODE -> Icons.Rounded.Timer
+        ItemType.ENVIRONMENT -> Icons.Rounded.DataObject
         ItemType.OTHER -> Icons.Rounded.Category
     }
 
@@ -181,6 +183,7 @@ val ItemType.tint: Color
         ItemType.DRIVER_LICENSE -> Color(0xFF4ADE80)
         ItemType.MEMBERSHIP -> Color(0xFFFB7185)
         ItemType.ONE_TIME_CODE -> Color(0xFF5EEAD4)
+        ItemType.ENVIRONMENT -> Color(0xFF86EFAC)
         ItemType.OTHER -> Color(0xFFA1A1AA)
     }
 
@@ -204,6 +207,7 @@ val ItemType.blurb: String
         ItemType.DRIVER_LICENSE -> "License number, class and expiry"
         ItemType.MEMBERSHIP -> "Loyalty, gym or club membership"
         ItemType.ONE_TIME_CODE -> "Two-factor codes for an account"
+        ItemType.ENVIRONMENT -> "A project's KEY=value variables"
         ItemType.OTHER -> ""
     }
 
@@ -212,7 +216,7 @@ val newItemGroups: List<Pair<String, List<ItemType>>> = listOf(
     "Popular" to listOf(ItemType.LOGIN, ItemType.PASSWORD, ItemType.NOTE, ItemType.ONE_TIME_CODE, ItemType.API_CREDENTIAL),
     "Finance" to listOf(ItemType.CARD, ItemType.BANK_ACCOUNT, ItemType.CRYPTO_WALLET),
     "Identity" to listOf(ItemType.IDENTITY, ItemType.PASSPORT, ItemType.DRIVER_LICENSE, ItemType.MEMBERSHIP),
-    "Infrastructure" to listOf(ItemType.SERVER, ItemType.DATABASE, ItemType.SSH_KEY, ItemType.WIFI, ItemType.EMAIL_ACCOUNT,
+    "Infrastructure" to listOf(ItemType.SERVER, ItemType.DATABASE, ItemType.SSH_KEY, ItemType.ENVIRONMENT, ItemType.WIFI, ItemType.EMAIL_ACCOUNT,
                                ItemType.SOFTWARE_LICENSE),
 )
 
