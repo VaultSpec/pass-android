@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.net.URI
-import java.net.URLDecoder
+import java.nio.ByteBuffer
 
 // Environment items, .env files and secret references (spec/protocol.md §6, Environments).
 // Mirrors Model/Environment.swift; checked against spec/env-vectors.json.
@@ -219,11 +219,35 @@ data class SecretReference(val vault: String, val item: String, val field: Strin
             val parts = trimmed.substring(SCHEME.length).split("/")
             if (parts.size != 3 || parts.any { it.isEmpty() }) throw Invalid(ParseError.WRONG_SHAPE)
             val decoded = parts.map { part ->
-                val value = runCatching { URLDecoder.decode(part.replace("+", "%2B"), Charsets.UTF_8) }.getOrNull()
+                val value = decode(part)
                 if (value.isNullOrEmpty()) throw Invalid(ParseError.BAD_ENCODING)
                 value
             }
             return SecretReference(decoded[0], decoded[1], decoded[2])
+        }
+
+        // Percent-decodes strictly: null for a broken escape or bytes that aren't UTF-8 (URLDecoder would replace them).
+        private fun decode(part: String): String? {
+            val bytes = part.toByteArray(Charsets.UTF_8)
+            val out = ByteBuffer.allocate(bytes.size)
+            var i = 0
+            while (i < bytes.size) {
+                if (bytes[i] != '%'.code.toByte()) { out.put(bytes[i++]); continue }
+                if (i + 2 >= bytes.size) return null
+                val high = hex(bytes[i + 1]) ?: return null
+                val low = hex(bytes[i + 2]) ?: return null
+                out.put((high * 16 + low).toByte())
+                i += 3
+            }
+            out.flip()
+            return runCatching { Charsets.UTF_8.newDecoder().decode(out).toString() }.getOrNull()
+        }
+
+        private fun hex(b: Byte): Int? = when (val c = b.toInt().toChar()) {
+            in '0'..'9' -> c - '0'
+            in 'a'..'f' -> c - 'a' + 10
+            in 'A'..'F' -> c - 'A' + 10
+            else -> null
         }
 
         // Kept as typed: URL path characters and spaces; `%`, `/`, `?` and `#` (and anything else) are encoded.
