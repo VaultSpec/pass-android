@@ -71,6 +71,7 @@ class MainActivity : FragmentActivity() {
                     }
                     PassStore.Phase.RecoveryKit -> RecoveryKitScreen(store)
                     is PassStore.Phase.VerifyEmail -> VerifyEmailScreen(store, p.email, p.totp)
+                    is PassStore.Phase.ApproveSignIn -> com.vaultspec.pass.ui.ApproveSignInScreen(store, p)
                     is PassStore.Phase.UnlockPassword -> UnlockPasswordScreen(store, p.previous)
                     PassStore.Phase.Locked -> { onboarding = "welcome"; LockScreen(store) }
                     PassStore.Phase.Unlocked -> VaultHome(store)

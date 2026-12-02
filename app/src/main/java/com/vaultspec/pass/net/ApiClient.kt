@@ -81,15 +81,53 @@ class ApiClient(
         send("POST", "/v1/auth/register", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
     }
 
-    /**
-     * Checks the account password and emails a code. Returns true instead, sending no email, when the
-     * account has two-step sign-in on: the code is then the authenticator app's, or a recovery code.
-     */
-    suspend fun cloudLogin(email: String, password: String): Boolean {
-        val reply = send("POST", "/v1/auth/login", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
-        val status = runCatching { (Json.parseToJsonElement(reply) as? JsonObject)?.get("status")?.jsonPrimitive?.contentOrNull }.getOrNull()
-        return status == "totp_required"
+    /** What Cloud wants after the account password. */
+    sealed interface CloudLogin {
+        /** A code was emailed. */
+        data object CodeSent : CloudLogin
+        /** Two-step sign-in is on: the code is the authenticator app's, or a recovery code. Nothing was emailed. */
+        data object TotpRequired : CloudLogin
+        /** The user's phone (VaultSpec Authenticator) was asked to approve; it shows [number] among others. */
+        data class ApprovalPending(val requestId: String, val number: Int, val pollToken: String, val expiresAt: String) : CloudLogin
     }
+
+    /**
+     * Checks the account password. With [approval], Cloud asks the user's phone to approve first when they
+     * have one set up; otherwise (or without one) it emails a code, or asks for the authenticator app's
+     * when two-step sign-in is on.
+     */
+    suspend fun cloudLogin(email: String, password: String, approval: Boolean = false): CloudLogin {
+        val reply = send("POST", "/v1/auth/login", obj {
+            put("email", email); put("password", password); put("app", "pass")
+            if (approval) { put("approval", true); put("device", "android") }
+        }, null, cloudBaseUrl)
+        val body = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull()
+        fun str(key: String) = body?.get(key)?.jsonPrimitive?.contentOrNull
+        return when (str("status")) {
+            "approval_pending" -> CloudLogin.ApprovalPending(
+                requestId = str("requestId") ?: throw badResponse(),
+                number = str("number")?.toIntOrNull() ?: throw badResponse(),
+                pollToken = str("pollToken") ?: throw badResponse(),
+                expiresAt = str("expiresAt") ?: throw badResponse(),
+            )
+            "totp_required" -> CloudLogin.TotpRequired
+            else -> CloudLogin.CodeSent
+        }
+    }
+
+    /**
+     * Whether the phone has answered a sign-in approval: null while waiting, the tokens once approved.
+     * Throws "approval_denied" (401) or "approval_expired" (410).
+     */
+    suspend fun cloudApproval(id: String, pollToken: String): CloudTokens? {
+        val reply = send("POST", "/v1/auth/approval", obj { put("id", id); put("pollToken", pollToken) }, null, cloudBaseUrl)
+        val body = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull() ?: throw badResponse()
+        fun str(key: String) = body[key]?.jsonPrimitive?.contentOrNull
+        if (str("status") != "approved") return null
+        return CloudTokens(str("accessToken") ?: throw badResponse(), str("refreshToken") ?: throw badResponse(), str("email"))
+    }
+
+    private fun badResponse() = ApiException(200, "bad_response", "VaultSpec Cloud sent a response this version can't read.")
 
     suspend fun cloudVerify(email: String, password: String, code: String): CloudTokens = decode(serializer(),
         send("POST", "/v1/auth/login/verify", obj { put("email", email); put("password", password); put("code", code) }, null, cloudBaseUrl))

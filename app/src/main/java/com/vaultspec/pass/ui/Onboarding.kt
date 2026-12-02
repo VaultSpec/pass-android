@@ -71,6 +71,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.vaultspec.pass.data.PassStore
 import kotlinx.coroutines.launch
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import javax.crypto.Cipher
 
 /** A scrollable form with a readable maximum width, optionally with a back control above it. */
@@ -219,6 +222,68 @@ private fun PillAction(label: String, icon: ImageVector, modifier: Modifier, onC
         Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
+
+/**
+ * Waiting for the user's phone: VaultSpec Authenticator shows three numbers and they tap [approval]'s.
+ * Polls every 2 seconds; offers a new request or a code instead once it's denied or expired.
+ */
+@Composable
+fun ApproveSignInScreen(store: PassStore, approval: PassStore.Phase.ApproveSignIn) {
+    var problem by remember(approval.requestId) { mutableStateOf<String?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var secondsLeft by remember(approval.requestId) { mutableStateOf(secondsUntil(approval.expiresAt)) }
+    val scope = rememberCoroutineScope()
+    val p = Palette
+    LaunchedEffect(approval.requestId) {
+        while (secondsLeft > 0) { kotlinx.coroutines.delay(1000); secondsLeft = secondsUntil(approval.expiresAt) }
+    }
+    LaunchedEffect(approval.requestId) {
+        kotlinx.coroutines.delay(1500)
+        while (secondsUntil(approval.expiresAt) > 0) {
+            try {
+                if (store.checkApproval()) return@LaunchedEffect
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Denied, expired, or a problem after approval (e.g. unlocking): the wait is over
+                problem = e.message ?: "The sign-in wasn't approved."
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    fun act(work: suspend () -> Unit) {
+        if (working) return
+        working = true; error = null
+        scope.launch { runCatching { work() }.onFailure { error = it.message }; working = false }
+    }
+    val ended = problem != null || secondsLeft <= 0
+    BackHandler { store.cancelSignUp() }
+    FormPage {
+        if (ended) {
+            Heading("Not approved", problem ?: "The request expired before it was approved.") { HeadingIcon(Icons.Outlined.Shield) }
+            PrimaryButton("Send a new request", { act { store.requestApprovalAgain() } }, working = working)
+        } else {
+            Heading("Approve on your phone",
+                "Open the notification from VaultSpec Authenticator and tap this number to sign in as ${approval.email}.") {
+                HeadingIcon(Icons.Outlined.Shield)
+            }
+            Text("${approval.number}", style = MaterialTheme.typography.displayLarge.copy(fontSize = 72.sp, fontWeight = FontWeight.Bold),
+                 color = p.text, textAlign = TextAlign.Center,
+                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Number ${approval.number}" })
+            Text("Waiting for your phone \u00b7 ${secondsLeft / 60}:${(secondsLeft % 60).toString().padStart(2, '0')}",
+                 style = MaterialTheme.typography.bodySmall, color = p.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+        }
+        ErrorText(error)
+        Row(Modifier.align(Alignment.CenterHorizontally)) {
+            TextButton(onClick = { act { store.useCodeInstead() } }, enabled = !working) { Text("Use a code instead") }
+            TextButton(onClick = { store.cancelSignUp() }) { Text("Cancel", color = p.muted) }
+        }
+    }
+}
+
+private fun secondsUntil(epochMillis: Long): Long = ((epochMillis - System.currentTimeMillis() + 999) / 1000).coerceAtLeast(0)
 
 /** The code step of signing in: the emailed code, or with [totp] the authenticator app's code or a recovery code. */
 @Composable

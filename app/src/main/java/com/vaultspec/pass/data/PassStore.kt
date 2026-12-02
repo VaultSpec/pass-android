@@ -34,6 +34,8 @@ class PassStore(context: Context) {
         /** The emailed code of a VaultSpec account sign-in or sign-up. */
         /** [totp]: the account has two-step sign-in on, so the code is its authenticator app's, or a recovery code. */
         data class VerifyEmail(val email: String, val totp: Boolean = false) : Phase
+        /** Sign-in waiting for the user's phone (VaultSpec Authenticator) to approve it; the phone shows [number] among others. */
+        data class ApproveSignIn(val email: String, val number: Int, val requestId: String, val pollToken: String, val expiresAt: Long) : Phase
         /** First use of Pass by this account: keys are made, the recovery key is shown. */
         data object RecoveryKit : Phase
         /** Signed in, but the account password doesn't open the vault: [previous] = it was reset; else a second password is on. */
@@ -113,11 +115,50 @@ class PassStore(context: Context) {
         startCode(clean, password)
     }
 
-    /** Password step of signing in: Cloud checks it and emails a code, or asks for the authenticator app's. */
+    /**
+     * Password step of signing in: Cloud checks it, then asks the user's phone to approve when they have one
+     * set up, or emails a code, or asks for the authenticator app's.
+     */
     suspend fun signIn(email: String, password: String) {
         val clean = email.trim().lowercase()
-        val totp = api.cloudLogin(clean, password)
-        startCode(clean, password, totp)
+        startSignIn(api.cloudLogin(clean, password, approval = true), clean, password)
+    }
+
+    private fun startSignIn(login: ApiClient.CloudLogin, email: String, password: String) {
+        when (login) {
+            is ApiClient.CloudLogin.ApprovalPending -> {
+                this.email = email
+                pendingCredentials = email to password
+                val expires = runCatching { java.time.Instant.parse(login.expiresAt).toEpochMilli() }
+                    .getOrDefault(System.currentTimeMillis() + 120_000)
+                _phase.value = Phase.ApproveSignIn(email, login.number, login.requestId, login.pollToken, expires)
+            }
+            ApiClient.CloudLogin.TotpRequired -> startCode(email, password, totp = true)
+            ApiClient.CloudLogin.CodeSent -> startCode(email, password)
+        }
+    }
+
+    /** Sends a fresh request to the phone. */
+    suspend fun requestApprovalAgain() {
+        val (email, password) = pendingCredentials ?: return cancelSignUp()
+        startSignIn(api.cloudLogin(email, password, approval = true), email, password)
+    }
+
+    /** From the approval screen: an emailed or authenticator code instead. */
+    suspend fun useCodeInstead() {
+        val (email, password) = pendingCredentials ?: return cancelSignUp()
+        startSignIn(api.cloudLogin(email, password), email, password)
+    }
+
+    /** Asks whether the phone has answered. True once signed in; throws if it was denied or expired. */
+    suspend fun checkApproval(): Boolean {
+        val approval = _phase.value as? Phase.ApproveSignIn ?: return false
+        val (_, password) = pendingCredentials ?: return false
+        val cloud = api.cloudApproval(approval.requestId, approval.pollToken) ?: return false
+        // The screen may have moved on while the answer was on its way
+        if ((_phase.value as? Phase.ApproveSignIn)?.requestId != approval.requestId) return false
+        finishSignIn(cloud, password)
+        return true
     }
 
     private fun startCode(email: String, password: String, totp: Boolean = false) {
@@ -134,7 +175,11 @@ class PassStore(context: Context) {
     /** The emailed, authenticator or recovery code: signs in to Cloud, then to Pass; unlocks, or sets Pass up the first time. */
     suspend fun verify(code: String) {
         val (email, password) = pendingCredentials ?: return
-        val cloud = api.cloudVerify(email, password, code.trim())
+        finishSignIn(api.cloudVerify(email, password, code.trim()), password)
+    }
+
+    /** After the second step (a code or the phone's approval): a Pass session, then the vault. */
+    private suspend fun finishSignIn(cloud: CloudTokens, password: String) {
         local.saveCloudRefreshToken(cloud.refreshToken)
         val result = api.signIn(cloud.accessToken, deviceName)
         this.email = result.email
