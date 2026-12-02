@@ -18,7 +18,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
 import okhttp3.MediaType.Companion.toMediaType
@@ -78,9 +81,14 @@ class ApiClient(
         send("POST", "/v1/auth/register", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
     }
 
-    /** Checks the account password and emails a code. */
-    suspend fun cloudLogin(email: String, password: String) {
-        send("POST", "/v1/auth/login", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
+    /**
+     * Checks the account password and emails a code. Returns true instead, sending no email, when the
+     * account has two-step sign-in on: the code is then the authenticator app's, or a recovery code.
+     */
+    suspend fun cloudLogin(email: String, password: String): Boolean {
+        val reply = send("POST", "/v1/auth/login", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
+        val status = runCatching { (Json.parseToJsonElement(reply) as? JsonObject)?.get("status")?.jsonPrimitive?.contentOrNull }.getOrNull()
+        return status == "totp_required"
     }
 
     suspend fun cloudVerify(email: String, password: String, code: String): CloudTokens = decode(serializer(),

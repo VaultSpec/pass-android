@@ -70,7 +70,7 @@ class MainActivity : FragmentActivity() {
                         else -> WelcomeScreen(onCreate = { onboarding = "signup" }, onSignIn = { onboarding = "signin" })
                     }
                     PassStore.Phase.RecoveryKit -> RecoveryKitScreen(store)
-                    is PassStore.Phase.VerifyEmail -> VerifyEmailScreen(store, p.email)
+                    is PassStore.Phase.VerifyEmail -> VerifyEmailScreen(store, p.email, p.totp)
                     is PassStore.Phase.UnlockPassword -> UnlockPasswordScreen(store, p.previous)
                     PassStore.Phase.Locked -> { onboarding = "welcome"; LockScreen(store) }
                     PassStore.Phase.Unlocked -> VaultHome(store)

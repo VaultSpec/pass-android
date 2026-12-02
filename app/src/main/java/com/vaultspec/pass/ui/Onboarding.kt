@@ -220,38 +220,71 @@ private fun PillAction(label: String, icon: ImageVector, modifier: Modifier, onC
     }
 }
 
+/** The code step of signing in: the emailed code, or with [totp] the authenticator app's code or a recovery code. */
 @Composable
-fun VerifyEmailScreen(store: PassStore, email: String) {
+fun VerifyEmailScreen(store: PassStore, email: String, totp: Boolean = false) {
     var code by remember { mutableStateOf("") }
+    var recovery by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val p = Palette
+    val usingRecovery = totp && recovery
+    val ready = if (usingRecovery) code.isNotBlank() else code.length == 6
     fun submit(value: String) {
-        if (value.length != 6 || working) return
+        if ((if (usingRecovery) value.isBlank() else value.length != 6) || working) return
         working = true; error = null
-        scope.launch { runCatching { store.verify(value) }.onFailure { error = it.message; code = "" }; working = false }
+        scope.launch {
+            runCatching { store.verify(value) }.onFailure { error = it.message; if (!usingRecovery) code = "" }
+            working = false
+        }
     }
-    BackHandler { store.cancelSignUp() }
+    fun switchTo(useRecovery: Boolean) {
+        recovery = useRecovery; code = ""; error = null
+        runCatching { focus.requestFocus() }
+    }
+    BackHandler { if (usingRecovery) switchTo(false) else store.cancelSignUp() }
     FormPage {
-        Heading("Check your email", "Enter the 6-digit code we sent to $email.") { HeadingIcon(Icons.Outlined.MarkEmailUnread) }
+        when {
+            usingRecovery -> Heading("Use a recovery code",
+                "Enter one of the recovery codes you saved when you set up your authenticator app. Each code works once.") {
+                HeadingIcon(Icons.Outlined.Key)
+            }
+            totp -> Heading("Enter your authenticator code",
+                "Open the authenticator app you set up for $email and enter its 6-digit code.") { HeadingIcon(Icons.Outlined.Shield) }
+            else -> Heading("Check your email", "Enter the 6-digit code we sent to $email.") { HeadingIcon(Icons.Outlined.MarkEmailUnread) }
+        }
         Box {
-            PassField(code, { value ->
-                code = value.filter(Char::isDigit).take(6)
-                if (code.length == 6) submit(code)
-            }, "Verification code", keyboard = KeyboardType.NumberPassword, imeAction = ImeAction.Done, onDone = { submit(code) },
-                      monospace = true, modifier = Modifier.focusRequester(focus))
+            if (usingRecovery) {
+                PassField(code, { code = it.take(24) }, "Recovery code (xxxxx-xxxxx)", keyboard = KeyboardType.Ascii,
+                          imeAction = ImeAction.Done, onDone = { submit(code) }, monospace = true, modifier = Modifier.focusRequester(focus))
+            } else {
+                PassField(code, { value ->
+                    code = value.filter(Char::isDigit).take(6)
+                    if (code.length == 6) submit(code)
+                }, if (totp) "Authenticator code" else "Verification code", keyboard = KeyboardType.NumberPassword,
+                          imeAction = ImeAction.Done, onDone = { submit(code) }, monospace = true, modifier = Modifier.focusRequester(focus))
+            }
         }
         ErrorText(error)
         notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.muted) }
-        PrimaryButton("Verify", { submit(code) }, working = working, enabled = code.length == 6)
+        PrimaryButton(if (usingRecovery) "Sign in" else "Verify", { submit(code) }, working = working, enabled = ready)
         Row(Modifier.align(Alignment.CenterHorizontally)) {
-            TextButton(onClick = {
-                scope.launch { runCatching { store.resendCode() }.onSuccess { notice = "A new code is on its way." }.onFailure { error = it.message } }
-            }) { Text("Send a new code") }
+            when {
+                usingRecovery -> TextButton(onClick = { switchTo(false) }) { Text("Use the authenticator app") }
+                totp -> TextButton(onClick = { switchTo(true) }) { Text("Use a recovery code") }
+                else -> TextButton(onClick = {
+                    scope.launch { runCatching { store.resendCode() }.onSuccess { notice = "A new code is on its way." }.onFailure { error = it.message } }
+                }) { Text("Send a new code") }
+            }
             TextButton(onClick = { store.cancelSignUp() }) { Text("Cancel", color = p.muted) }
+        }
+        if (usingRecovery) {
+            Text("Lost your app and your recovery codes? Your data is encrypted, so we can\u2019t restore access for you.",
+                 style = MaterialTheme.typography.bodySmall, color = p.muted, textAlign = TextAlign.Center,
+                 modifier = Modifier.fillMaxWidth())
         }
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -272,7 +305,7 @@ fun SignInScreen(store: PassStore, onBack: () -> Unit) {
         }
     }
     FormPage(onBack) {
-        Heading("Sign in", "Use your VaultSpec account, the same one as VaultSpec Authenticator. We'll email you a code.")
+        Heading("Sign in", "Use your VaultSpec account, the same one as VaultSpec Authenticator. Next you'll enter a code from your email or authenticator app.")
         PassField(email, { email = it }, "Email", icon = Icons.Outlined.Email, keyboard = KeyboardType.Email)
         PassField(password, { password = it }, "Account password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go,
                   onDone = { submit() })

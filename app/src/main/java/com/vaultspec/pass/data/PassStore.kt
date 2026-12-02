@@ -32,7 +32,8 @@ class PassStore(context: Context) {
     sealed interface Phase {
         data object Welcome : Phase
         /** The emailed code of a VaultSpec account sign-in or sign-up. */
-        data class VerifyEmail(val email: String) : Phase
+        /** [totp]: the account has two-step sign-in on, so the code is its authenticator app's, or a recovery code. */
+        data class VerifyEmail(val email: String, val totp: Boolean = false) : Phase
         /** First use of Pass by this account: keys are made, the recovery key is shown. */
         data object RecoveryKit : Phase
         /** Signed in, but the account password doesn't open the vault: [previous] = it was reset; else a second password is on. */
@@ -112,17 +113,17 @@ class PassStore(context: Context) {
         startCode(clean, password)
     }
 
-    /** Password step of signing in: Cloud checks it and emails a code. */
+    /** Password step of signing in: Cloud checks it and emails a code, or asks for the authenticator app's. */
     suspend fun signIn(email: String, password: String) {
         val clean = email.trim().lowercase()
-        api.cloudLogin(clean, password)
-        startCode(clean, password)
+        val totp = api.cloudLogin(clean, password)
+        startCode(clean, password, totp)
     }
 
-    private fun startCode(email: String, password: String) {
+    private fun startCode(email: String, password: String, totp: Boolean = false) {
         this.email = email
         pendingCredentials = email to password
-        _phase.value = Phase.VerifyEmail(email)
+        _phase.value = Phase.VerifyEmail(email, totp)
     }
 
     suspend fun resendCode() {
@@ -130,10 +131,10 @@ class PassStore(context: Context) {
         api.cloudLogin(email, password)
     }
 
-    /** The emailed code: signs in to Cloud, then to Pass; unlocks, or sets Pass up the first time. */
+    /** The emailed, authenticator or recovery code: signs in to Cloud, then to Pass; unlocks, or sets Pass up the first time. */
     suspend fun verify(code: String) {
         val (email, password) = pendingCredentials ?: return
-        val cloud = api.cloudVerify(email, password, code)
+        val cloud = api.cloudVerify(email, password, code.trim())
         local.saveCloudRefreshToken(cloud.refreshToken)
         val result = api.signIn(cloud.accessToken, deviceName)
         this.email = result.email
