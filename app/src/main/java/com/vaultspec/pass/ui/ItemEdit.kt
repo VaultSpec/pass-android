@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
@@ -150,11 +151,17 @@ private data class SectionDraft(val id: String, val name: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: String? = null, onDone: (Item?) -> Unit) {
+fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: String? = null, prefill: Map<String, String> = emptyMap(),
+                   onDone: (Item?) -> Unit) {
     val base = item?.payload ?: ItemPayload.new(type)
     val vaults by store.vaults.collectAsState()
     var title by remember { mutableStateOf(base.title) }
-    val values = remember { mutableStateMapOf<String, String>().apply { type.fields.forEach { put(it.key, base.text(it.key)) } } }
+    val values = remember {
+        mutableStateMapOf<String, String>().apply {
+            type.fields.forEach { put(it.key, base.text(it.key)) }
+            if (item == null) prefill.forEach { (key, value) -> if (type.fields.any { it.key == key }) put(key, value) }
+        }
+    }
     val urls = remember { (base.urls.ifEmpty { if (type == ItemType.LOGIN) listOf("") else emptyList() }).toMutableStateList() }
     // Fields from other apps may lack an id; give them one so they can be edited individually
     val custom = remember {
@@ -363,6 +370,12 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                                     monospace = spec.kind == FieldKind.TOTP || spec.kind == FieldKind.CONCEALED_MULTILINE || spec.key == "public_key",
                                     keyboard = keyboardFor(spec.kind, spec.key)) {
                                 if (generatable(spec)) RoundAction(Icons.Rounded.Casino, "Generate ${spec.label}", { generateFor = Target.BuiltIn(spec.key) })
+                                if (spec.key == "pin") RoundAction(Icons.Rounded.Casino, "Generate PIN", {
+                                    values[spec.key] = PinGenerator.generate(GeneratorPrefs(context).pinLength)
+                                })
+                                if (spec.key == "username" && type != ItemType.ONE_TIME_CODE) RoundAction(Icons.Rounded.AutoAwesome, "Generate username", {
+                                    values[spec.key] = GeneratorPrefs(context).username.generate()
+                                })
                                 if (spec.kind == FieldKind.DATE) RoundAction(Icons.Rounded.Event, "Pick a date", { pickDateFor = Target.BuiltIn(spec.key) })
                                 if (spec.kind == FieldKind.TOTP) RoundAction(Icons.Rounded.QrCodeScanner, "Scan QR code", {
                                     scanFor = Target.BuiltIn(spec.key); scanSheet = true

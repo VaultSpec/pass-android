@@ -783,11 +783,10 @@ fun StrengthMeter(password: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Random passwords (or PINs) from the system CSPRNG, with at least one character of each chosen kind. */
+/** Random passwords from the system CSPRNG, with at least one character of each chosen kind. PINs: [PinGenerator]. */
 data class PasswordGenerator(val length: Int = 20, val uppercase: Boolean = true, val digits: Boolean = true,
-                             val symbols: Boolean = true, val avoidAmbiguous: Boolean = true, val pin: Boolean = false) {
+                             val symbols: Boolean = true, val avoidAmbiguous: Boolean = true) {
     private fun sets(): List<String> {
-        if (pin) return listOf("0123456789")
         val ambiguous = "0O1lI|"
         return listOfNotNull(
             "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ".takeIf { uppercase },
@@ -809,7 +808,6 @@ data class PasswordGenerator(val length: Int = 20, val uppercase: Boolean = true
 
     companion object {
         val passwordLengths = 8..64
-        val pinLengths = 4..12
     }
 }
 

@@ -129,6 +129,8 @@ fun VaultHome(store: PassStore) {
     var editing by remember { mutableStateOf<Pair<Item?, ItemType>?>(null) }
     // A scanned, pasted or opened otpauth:// link for a new One-Time Code item
     var codeLink by remember { mutableStateOf<String?>(null) }
+    // A generated password or username for a new login
+    var prefill by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var scanSheet by remember { mutableStateOf(false) }
     var scanError by remember { mutableStateOf<String?>(null) }
     val scanner = rememberCodeScanner(onResult = { codeLink = it; editing = null to ItemType.ONE_TIME_CODE }, onError = { scanError = it })
@@ -145,9 +147,9 @@ fun VaultHome(store: PassStore) {
     val listState = rememberLazyListState()
 
     editing?.let { (item, type) ->
-        ItemEditScreen(store, item, type, codeLink = codeLink, onDone = { saved ->
-            saved?.let { selectedId = it.id; if (it.payload.type == ItemType.ONE_TIME_CODE) tab = Tab.CODES }
-            editing = null; codeLink = null
+        ItemEditScreen(store, item, type, codeLink = codeLink, prefill = prefill, onDone = { saved ->
+            saved?.let { selectedId = it.id; if (it.payload.type == ItemType.ONE_TIME_CODE) tab = Tab.CODES else tab = Tab.VAULT }
+            editing = null; codeLink = null; prefill = emptyMap()
         })
         return
     }
@@ -164,7 +166,9 @@ fun VaultHome(store: PassStore) {
             Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
                 when (tab) {
                     Tab.CODES -> CodesScreen(store, onOpen = { tab = Tab.VAULT; selectedId = it.id }, onAdd = { scanSheet = true })
-                    Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null)
+                    Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null, onSaveAsLogin = {
+                        prefill = it; editing = null to ItemType.LOGIN
+                    })
                     Tab.SETTINGS -> SettingsScreen(store)
                     Tab.VAULT -> VaultPane(store, items, filter, { filter = it }, search, { search = it }, listState, selectedId,
                                            { selectedId = it }, onEdit = { editing = it to it.payload.type },
