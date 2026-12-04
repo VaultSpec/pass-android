@@ -28,11 +28,13 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.vaultspec.pass.BuildConfig
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.TwoFactorState
 import kotlinx.coroutines.launch
 
 private val autoLockChoices = listOf(0 to "Now", 60 to "1m", 300 to "5m", 900 to "15m", 3600 to "1h")
@@ -61,11 +64,14 @@ private val autoLockChoices = listOf(0 to "Now", 60 to "1m", 300 to "5m", 900 to
 @Composable
 fun SettingsScreen(store: PassStore) {
     var page by remember { mutableStateOf("main") }
+    var twoFactor by remember { mutableStateOf<TwoFactorState?>(null) }
+    LaunchedEffect(Unit) { runCatching { store.twoFactor() }.onSuccess { twoFactor = it } }
     when (page) {
         "password" -> { ChangePasswordScreen(store) { page = "main" }; return }
         "extra" -> { ExtraSecurityScreen(store) { page = "main" }; return }
         "delete" -> { DeleteAccountScreen(store) { page = "main" }; return }
         "vaults" -> { VaultsScreen(store) { page = "main" }; return }
+        "twoFactor" -> { TwoFactorScreen(store, twoFactor, { twoFactor = it }) { page = "main" }; return }
     }
     val activity = LocalContext.current as FragmentActivity
     val context = LocalContext.current
@@ -120,6 +126,8 @@ fun SettingsScreen(store: PassStore) {
                     }
                     RowDivider()
                     Action("Account Password", Icons.Outlined.Key) { page = "password" }
+                    RowDivider()
+                    Action("Two-Step Sign-In", Icons.Outlined.VerifiedUser, detail = twoFactor.summary()) { page = "twoFactor" }
                     RowDivider()
                     Action("Extra Security", Icons.Outlined.Shield, detail = if (store.usesSecondPassword) "On" else "Off") { page = "extra" }
                     RowDivider()

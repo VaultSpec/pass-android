@@ -36,6 +36,32 @@ data class Tokens(val access_token: String, val refresh_token: String)
 @Serializable
 data class CloudTokens(val accessToken: String, val refreshToken: String, val email: String? = null)
 
+/** Two-step sign-in on the VaultSpec account. With [totp] on, sign-in asks for an authenticator code instead of an emailed one. */
+@Serializable
+data class TwoFactorState(
+    val totp: Boolean = false,
+    val enabledAt: String? = null,
+    val recoveryCodesLeft: Int = 0,
+    /** Phones with VaultSpec Authenticator that approve sign-ins with a tap. */
+    val approvers: Int = 0,
+)
+
+/** The state after turning the authenticator on or getting new recovery codes, with the codes (shown once). */
+@Serializable
+data class TwoFactorChange(
+    val totp: Boolean = false,
+    val enabledAt: String? = null,
+    val recoveryCodesLeft: Int = 0,
+    val approvers: Int = 0,
+    val recoveryCodes: List<String> = emptyList(),
+) {
+    val state get() = TwoFactorState(totp, enabledAt, recoveryCodesLeft, approvers)
+}
+
+/** A new authenticator secret, before it's turned on. [uri] is the otpauth:// link in the QR. */
+@Serializable
+data class TotpSetup(val secret: String, val uri: String, val method: String? = null)
+
 /** Pass's answer to a Cloud sign-in: a session, or "setup_required" the first time this account uses Pass. */
 @Serializable
 data class CloudSignIn(val status: String, val email: String, val session: SessionResponse? = null)

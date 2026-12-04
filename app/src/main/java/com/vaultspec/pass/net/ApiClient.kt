@@ -11,6 +11,9 @@ import com.vaultspec.pass.data.SessionResponse
 import com.vaultspec.pass.data.StorageUsage
 import com.vaultspec.pass.data.SyncResult
 import com.vaultspec.pass.data.Tokens
+import com.vaultspec.pass.data.TotpSetup
+import com.vaultspec.pass.data.TwoFactorChange
+import com.vaultspec.pass.data.TwoFactorState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -145,6 +148,32 @@ class ApiClient(
 
     suspend fun cloudChangePassword(accessToken: String, current: String, new: String): CloudTokens = decode(serializer(),
         send("POST", "/v1/account/password", obj { put("currentPassword", current); put("newPassword", new) }, accessToken, cloudBaseUrl))
+
+    // Two-step sign-in on the VaultSpec account
+
+    suspend fun cloudTwoFactor(accessToken: String): TwoFactorState = decode(serializer(),
+        send("GET", "/v1/account/2fa", null, accessToken, cloudBaseUrl))
+
+    /** [method] "vaultspec" puts a claim in the QR so VaultSpec Authenticator (signed in as the same account) can approve sign-ins. */
+    suspend fun cloudTotpSetup(accessToken: String, password: String, method: String): TotpSetup = decode(serializer(),
+        send("POST", "/v1/account/2fa/totp/setup", obj { put("password", password); put("method", method) }, accessToken, cloudBaseUrl))
+
+    /** Whether VaultSpec Authenticator has scanned the setup QR. */
+    suspend fun cloudTotpSetupClaimed(accessToken: String): Boolean {
+        val reply = send("GET", "/v1/account/2fa/totp/setup", null, accessToken, cloudBaseUrl)
+        val body = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull()
+        return body?.get("claimed")?.jsonPrimitive?.contentOrNull == "true"
+    }
+
+    /** Without a code, works once VaultSpec Authenticator has scanned the QR. */
+    suspend fun cloudTotpEnable(accessToken: String, code: String?): TwoFactorChange = decode(serializer(),
+        send("POST", "/v1/account/2fa/totp/enable", obj { code?.let { put("code", it) } }, accessToken, cloudBaseUrl))
+
+    suspend fun cloudTotpDisable(accessToken: String, password: String, code: String): TwoFactorState = decode(serializer(),
+        send("POST", "/v1/account/2fa/totp/disable", obj { put("password", password); put("code", code) }, accessToken, cloudBaseUrl))
+
+    suspend fun cloudNewRecoveryCodes(accessToken: String, password: String, code: String): TwoFactorChange = decode(serializer(),
+        send("POST", "/v1/account/2fa/recovery-codes", obj { put("password", password); put("code", code) }, accessToken, cloudBaseUrl))
 
     // ─── Pass accounts ───────────────────────────────────────────────────────
 
