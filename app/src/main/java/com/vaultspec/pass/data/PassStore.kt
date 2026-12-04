@@ -315,7 +315,6 @@ class PassStore(context: Context) {
         _vaults.value = emptyList()
         _items.value = emptyList()
         email = ""
-        twoFactorAccess = null
         _phase.value = Phase.Welcome
     }
 
@@ -571,27 +570,6 @@ class PassStore(context: Context) {
         local.saveCloudRefreshToken(tokens.refreshToken)
         if (currentMaster != null) reseal(saved, currentMaster, new, "account")
     }
-
-    // ─── Two-step sign-in (VaultSpec account) ────────────────────────────────
-
-    /** A Cloud access token shared by the two-step sign-in calls for a few minutes (refresh tokens work once). */
-    private var twoFactorAccess: Pair<String, Long>? = null
-    private val twoFactorLock = Mutex()
-    private suspend fun twoFactorAccess(): String = twoFactorLock.withLock {
-        twoFactorAccess?.takeIf { it.second > System.currentTimeMillis() }?.let { return@withLock it.first }
-        freshCloudAccess().also { twoFactorAccess = it to System.currentTimeMillis() + 10 * 60_000 }
-    }
-
-    suspend fun twoFactor(): TwoFactorState = api.cloudTwoFactor(twoFactorAccess())
-    suspend fun totpSetup(password: String, method: String): TotpSetup {
-        if (password.isEmpty()) throw UserException("Enter your account password.")
-        return api.cloudTotpSetup(twoFactorAccess(), password, method)
-    }
-    suspend fun totpSetupClaimed(): Boolean = api.cloudTotpSetupClaimed(twoFactorAccess())
-    suspend fun totpEnable(code: String? = null): TwoFactorChange =
-        api.cloudTotpEnable(twoFactorAccess(), code?.filterNot { it.isWhitespace() }?.ifEmpty { null })
-    suspend fun totpDisable(password: String, code: String): TwoFactorState = api.cloudTotpDisable(twoFactorAccess(), password, code.trim())
-    suspend fun newRecoveryCodes(password: String, code: String): TwoFactorChange = api.cloudNewRecoveryCodes(twoFactorAccess(), password, code.trim())
 
     /** Extra security: from now on a second password, not the account password, unlocks the vault. */
     suspend fun addSecondPassword(accountPassword: String, new: String, confirmation: String) {
