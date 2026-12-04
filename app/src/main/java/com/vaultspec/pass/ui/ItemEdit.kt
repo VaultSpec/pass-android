@@ -162,7 +162,9 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
             if (item == null) prefill.forEach { (key, value) -> if (type.fields.any { it.key == key }) put(key, value) }
         }
     }
-    val urls = remember { (base.urls.ifEmpty { if (type == ItemType.LOGIN) listOf("") else emptyList() }).toMutableStateList() }
+    val urls = remember { (base.websites.ifEmpty { if (type == ItemType.LOGIN) listOf("") else emptyList() }).toMutableStateList() }
+    // Android apps the login fills in, kept with the websites when saved
+    val apps = remember { base.linkedApps.toMutableStateList() }
     // Fields from other apps may lack an id; give them one so they can be edited individually
     val custom = remember {
         base.customFields.map { if (it.id.isBlank()) CustomField(JsonObject(it.raw + ("id" to JsonPrimitive(UUID.randomUUID().toString())))) else it }
@@ -284,7 +286,7 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
             val extra = if (type == ItemType.SSH_KEY) mapOf("key_type" to (SshKeys.keyType(values["public_key"].orEmpty()) ?: "")) else emptyMap()
             val removed = base.attachments.filter { old -> keptFiles.none { it.id == old.id } }
             runCatching {
-                val edited = base.edited(title, values.toMap() + extra, urls.toList(), notes, favorite, finalFields())
+                val edited = base.edited(title, values.toMap() + extra, urls.toList() + apps.map { ItemPayload.APP_SCHEME + it }, notes, favorite, finalFields())
                 store.save(if (type == ItemType.ENVIRONMENT) edited.withVariables(variables.map { it.variable }) else edited, item, vaultId,
                            newFiles.toList(), removed)
             }
@@ -403,6 +405,20 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                         }
                         RowDivider(inset = 0.dp)
                         AddRow("Add Website") { urls.add("") }
+                    }
+                    if (apps.isNotEmpty()) RowGroup(title = "Linked Apps") {
+                        val context = LocalContext.current
+                        apps.forEachIndexed { i, pkg ->
+                            if (i > 0) RowDivider()
+                            Row(Modifier.fillMaxWidth().padding(start = Space.lg, end = Space.sm, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(com.vaultspec.pass.autofill.Form.appName(context, pkg), style = MaterialTheme.typography.bodyLarge)
+                                    Text(pkg, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+                                }
+                                RoundAction(Icons.Rounded.RemoveCircleOutline, "Unlink app", { apps.removeAt(i) })
+                            }
+                        }
                     }
                 }
 

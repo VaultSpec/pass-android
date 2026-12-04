@@ -8,6 +8,14 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <!-- Vault data is end-to-end encrypted and synced; device backups would only copy ciphertext and keys -->
+    <!-- App names for logins linked to apps, and the app being filled -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".PassApplication"
         android:allowBackup="false"
@@ -55,7 +63,7 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.VaultSpecPass"
             android:windowSoftInputMode="adjustResize" />
-        <!-- One-time codes, and logins in apps that don't use Credential Manager -->
+        <!-- Logins and one-time codes in apps and browsers, suggested in the keyboard -->
         <service
             android:name=".autofill.PassAutofillService"
             android:exported="true"

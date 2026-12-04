@@ -72,15 +72,19 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
+private const val APP_LINE = "app:"
+
 /** One line on a detail card, whatever it came from: a built-in field, a website or a custom field. */
 private data class DetailLine(val id: String, val label: String, val value: String, val kind: FieldKind, val cardNumber: Boolean = false)
 
 /** The item's cards in order: built-in fields, websites, fields without a section, then each named section. */
-private fun detailGroups(p: ItemPayload): List<Pair<String?, List<DetailLine>>> {
+private fun detailGroups(p: ItemPayload, appName: (String) -> String): List<Pair<String?, List<DetailLine>>> {
     val builtIn = p.filledFields.map { (spec, value) ->
         DetailLine(spec.key, spec.label, value, spec.kind, cardNumber = p.type == ItemType.CARD && spec.key == "number")
     }
-    val websites = p.urls.mapIndexed { i, url -> DetailLine("url$i", if (p.urls.size == 1) "Website" else "Website ${i + 1}", url, FieldKind.URL) }
+    val websites = p.websites.mapIndexed { i, url -> DetailLine("url$i", if (p.websites.size == 1) "Website" else "Website ${i + 1}", url, FieldKind.URL) }
+    // Android apps this login fills in, below its websites
+    val apps = p.linkedApps.map { pkg -> DetailLine("$APP_LINE$pkg", appName(pkg), pkg, FieldKind.TEXT) }
     val sections = p.customSections.map { (name, fields) ->
         (name.ifEmpty { "Other Fields" } as String?) to fields.filter { it.value.isNotEmpty() }
             .map { DetailLine(it.id, it.label.ifBlank { it.kind.label }, it.value, it.kind) }
@@ -89,7 +93,7 @@ private fun detailGroups(p: ItemPayload): List<Pair<String?, List<DetailLine>>> 
     val variables = if (p.type == ItemType.ENVIRONMENT) p.variables.map {
         DetailLine("env:${it.key}", it.key, it.value, if (it.secret) FieldKind.CONCEALED else FieldKind.TEXT)
     } else emptyList()
-    return (listOf(null to builtIn, "Variables" to variables, "Websites" to websites) + sections).filter { it.second.isNotEmpty() }
+    return (listOf(null to builtIn, "Variables" to variables, "Websites" to websites, "Linked Apps" to apps) + sections).filter { it.second.isNotEmpty() }
 }
 
 @Composable
@@ -105,7 +109,7 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
     LaunchedEffect(toast) { if (toast != null) { delay(1600); toast = null } }
     if (!wide) BackHandler(onBack = onBack)
     val copy = { label: String, value: String -> copySensitive(context, scope, label, value); toast = "$label copied" }
-    val groups = detailGroups(p)
+    val groups = detailGroups(p) { pkg -> com.vaultspec.pass.autofill.Form.appName(context, pkg) }
     var confirmExport by remember { mutableStateOf(false) }
     val exportKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -273,7 +277,9 @@ private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Uni
         FieldKind.URL -> { { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if ("://" in line.value) line.value else "https://${line.value}"))) } } }
         FieldKind.EMAIL -> { { runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${line.value}"))) } } }
         FieldKind.PHONE -> { { runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${line.value}"))) } } }
-        else -> null
+        else -> if (line.id.startsWith(APP_LINE)) context.packageManager.getLaunchIntentForPackage(line.value)?.let { launch ->
+            { runCatching { context.startActivity(launch) }; Unit }
+        } else null
     }
 
     Row(Modifier.fillMaxWidth().clickable { copy(line.label, copyValue) }.padding(start = Space.lg, end = Space.sm, top = 14.dp, bottom = 14.dp),

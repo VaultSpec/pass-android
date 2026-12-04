@@ -4,7 +4,12 @@ import android.app.PendingIntent
 import android.app.assist.AssistStructure
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
+import android.graphics.BlendMode
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.CancellationSignal
+import android.service.autofill.InlinePresentation
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
@@ -18,20 +23,25 @@ import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
-import androidx.activity.compose.setContent
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.autofill.inline.UiVersions
+import androidx.autofill.inline.v1.InlineSuggestionUi
+import com.vaultspec.pass.MainActivity
 import com.vaultspec.pass.PassApplication
+import com.vaultspec.pass.R
 import com.vaultspec.pass.data.Item
+import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.PassStore
 import com.vaultspec.pass.data.itemsForApp
 import com.vaultspec.pass.data.itemsMatching
 
 /**
- * Android autofill: one-time codes, and logins in apps that don't use Credential Manager.
- * A locked vault offers one "Unlock VaultSpec Pass" suggestion, which opens [AutofillActivity].
+ * Android autofill: logins and one-time codes in apps and browsers.
+ *
+ * Suggestions show in the keyboard where it supports them (Android 11+), each with the Pass logo, else in a dropdown:
+ * the logins saved for this website or app, then a pinned Pass logo that opens [AutofillActivity] to search the whole
+ * vault (and, if the user wants, remember the website or app on the chosen login). A locked vault offers
+ * "Unlock VaultSpec Pass", which unlocks and then shows the same suggestions.
  */
 class PassAutofillService : AutofillService() {
     private val store get() = (application as PassApplication).store
@@ -40,15 +50,14 @@ class PassAutofillService : AutofillService() {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return callback.onSuccess(null)
         val form = Form.parse(structure)
         if (form.packageName == packageName || form.isEmpty) return callback.onSuccess(null)
+        val ui = Suggestions(this, if (Build.VERSION.SDK_INT >= 30) request.inlineSuggestionsRequest else null)
         when (store.phase.value) {
-            PassStore.Phase.Unlocked -> callback.onSuccess(response(this, store, form))
+            PassStore.Phase.Unlocked -> callback.onSuccess(response(this, store, form, ui))
             PassStore.Phase.Locked -> {
-                val intent = Intent(this, AutofillActivity::class.java).setPackage(packageName)
-                val sender = PendingIntent.getActivity(this, form.hashCode(), intent,
-                                                       PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT).intentSender
-                callback.onSuccess(FillResponse.Builder()
-                    .setAuthentication(form.ids.toTypedArray(), sender, presentation(this, "Unlock VaultSpec Pass"))
-                    .build())
+                val sender = AutofillActivity.sender(this, form, pick = false)
+                val builder = FillResponse.Builder()
+                ui.authentication(builder, form.ids, sender, "Unlock VaultSpec Pass", form.targetLabel(this))
+                callback.onSuccess(builder.build())
             }
             else -> callback.onSuccess(null)
         }
@@ -57,40 +66,105 @@ class PassAutofillService : AutofillService() {
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = callback.onSuccess()
 
     companion object {
-        fun presentation(context: Context, text: String) =
-            RemoteViews(context.packageName, android.R.layout.simple_list_item_1).apply { setTextViewText(android.R.id.text1, text) }
-
-        /** Datasets for an open vault: codes for the site or app if there's a code field, logins if there's a login form. */
-        fun response(context: Context, store: PassStore, form: Form): FillResponse? {
+        /**
+         * Suggestions for an open vault: codes for the site or app if there's a code field, logins if there's a login
+         * form, then the Pass logo to search everything.
+         */
+        fun response(context: Context, store: PassStore, form: Form, ui: Suggestions): FillResponse {
             val items = (form.webDomain?.let(store::itemsMatching) ?: store.itemsForApp(form.packageName)).take(20)
             val builder = FillResponse.Builder()
-            var any = false
             form.code?.let { id ->
                 for (item in items) for ((_, label, code) in item.payload.oneTimeCodes) {
                     val name = if (item.payload.oneTimeCodes.size > 1) "${item.payload.displayTitle} · $label" else item.payload.displayTitle
-                    @Suppress("DEPRECATION")
-                    builder.addDataset(Dataset.Builder().setValue(id, AutofillValue.forText(code.code()), presentation(context, "Code · $name")).build())
-                    any = true
+                    builder.addDataset(ui.dataset(listOf(id to AutofillValue.forText(code.code())), name, "One-time code"))
                 }
             }
             if (form.username != null || form.password != null) {
                 for (item in items.filter { it.payload.type == ItemType.LOGIN }) {
-                    login(context, item, form)?.let { builder.addDataset(it); any = true }
+                    val values = loginValues(item, form)
+                    if (values.isNotEmpty()) builder.addDataset(ui.dataset(values, item.payload.displayTitle, item.payload.username.ifBlank { null }))
                 }
             }
-            return if (any) builder.build() else null
+            builder.addDataset(ui.searchDataset(form.ids, AutofillActivity.sender(context, form, pick = true)))
+            return builder.build()
         }
 
-        @Suppress("DEPRECATION")
-        private fun login(context: Context, item: Item, form: Form): Dataset? {
+        /** The values of [item] for the fields on [form]: user name and password, and a one-time code if asked for. */
+        fun loginValues(item: Item, form: Form, codeToo: Boolean = false): List<Pair<AutofillId, AutofillValue>> {
             val p = item.payload
-            val label = presentation(context, listOf(p.displayTitle, p.username).filter { it.isNotBlank() }.distinct().joinToString(" · "))
-            val dataset = Dataset.Builder()
-            var filled = false
-            form.username?.takeIf { p.username.isNotEmpty() }?.let { dataset.setValue(it, AutofillValue.forText(p.username), label); filled = true }
-            form.password?.takeIf { p.password.isNotEmpty() }?.let { dataset.setValue(it, AutofillValue.forText(p.password), label); filled = true }
-            return if (filled) dataset.build() else null
+            return buildList {
+                form.username?.takeIf { p.username.isNotEmpty() }?.let { add(it to AutofillValue.forText(p.username)) }
+                form.password?.takeIf { p.password.isNotEmpty() }?.let { add(it to AutofillValue.forText(p.password)) }
+                if (codeToo) form.code?.let { id -> p.oneTimeCodes.firstOrNull()?.let { add(id to AutofillValue.forText(it.third.code())) } }
+            }
         }
+    }
+}
+
+/**
+ * Builds suggestions: a dropdown row with the Pass logo, and on Android 11+ a keyboard chip when the keyboard asks for
+ * them. The last keyboard slot is kept for the pinned Pass logo.
+ */
+class Suggestions(private val context: Context, private val inline: android.view.inputmethod.InlineSuggestionsRequest?) {
+    private var next = 0
+    private val slots get() = if (Build.VERSION.SDK_INT >= 30) inline?.maxSuggestionCount ?: 0 else 0
+
+    fun menu(title: String, subtitle: String? = null) =
+        RemoteViews(context.packageName, R.layout.autofill_suggestion).apply {
+            setTextViewText(R.id.autofill_title, title)
+            if (subtitle != null) {
+                setTextViewText(R.id.autofill_subtitle, subtitle)
+                setViewVisibility(R.id.autofill_subtitle, View.VISIBLE)
+            }
+        }
+
+    /** A suggestion that fills [values] straight away. */
+    @Suppress("DEPRECATION")
+    fun dataset(values: List<Pair<AutofillId, AutofillValue>>, title: String, subtitle: String?): Dataset {
+        val menu = menu(title, subtitle)
+        val chip = if (next < slots - 1) inline(next++, title, subtitle, pinned = false) else null
+        val builder = Dataset.Builder(menu)
+        for ((id, value) in values) {
+            if (chip != null && Build.VERSION.SDK_INT >= 30) builder.setValue(id, value, menu, chip) else builder.setValue(id, value, menu)
+        }
+        return builder.build()
+    }
+
+    /** The Pass logo: opens the vault to pick any login. */
+    @Suppress("DEPRECATION")
+    fun searchDataset(ids: List<AutofillId>, sender: IntentSender): Dataset {
+        val menu = menu("VaultSpec Pass", "Search your vault")
+        val chip = if (slots > 0) inline(slots - 1, null, null, pinned = true) else null
+        val builder = Dataset.Builder(menu).setAuthentication(sender)
+        for (id in ids) {
+            if (chip != null && Build.VERSION.SDK_INT >= 30) builder.setValue(id, null, menu, chip) else builder.setValue(id, null, menu)
+        }
+        return builder.build()
+    }
+
+    /** One suggestion that has to open Pass first (locked vault). */
+    @Suppress("DEPRECATION")
+    fun authentication(builder: FillResponse.Builder, ids: List<AutofillId>, sender: IntentSender, title: String, subtitle: String?) {
+        val menu = menu(title, subtitle)
+        val chip = if (slots > 0) inline(0, title, null, pinned = false) else null
+        if (chip != null && Build.VERSION.SDK_INT >= 30) builder.setAuthentication(ids.toTypedArray(), sender, menu, chip)
+        else builder.setAuthentication(ids.toTypedArray(), sender, menu)
+    }
+
+    private fun inline(index: Int, title: String?, subtitle: String?, pinned: Boolean): InlinePresentation? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val specs = inline?.inlinePresentationSpecs.orEmpty()
+        if (specs.isEmpty()) return null
+        val spec = specs[minOf(index, specs.size - 1)]
+        if (!UiVersions.getVersions(spec.style).contains(UiVersions.INLINE_UI_VERSION_1)) return null
+        // Long-pressing a chip opens Pass
+        val attribution = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val logo = Icon.createWithResource(context, R.mipmap.ic_launcher_round).apply { setTintBlendMode(BlendMode.DST) }
+        val content = InlineSuggestionUi.newContentBuilder(attribution).setStartIcon(logo)
+            .setContentDescription(listOfNotNull("VaultSpec Pass", title, subtitle).joinToString(", "))
+        title?.let(content::setTitle)
+        subtitle?.let(content::setSubtitle)
+        return InlinePresentation(content.build().slice, spec, pinned)
     }
 }
 
@@ -98,11 +172,21 @@ class PassAutofillService : AutofillService() {
 data class Form(val packageName: String, val webDomain: String?, val username: AutofillId?, val password: AutofillId?, val code: AutofillId?) {
     val ids get() = listOfNotNull(username, password, code)
     val isEmpty get() = ids.isEmpty()
+    /** What "remember" saves on a login: the website in a browser, else the app. */
+    val rememberUrl get() = webDomain?.let { "https://$it" } ?: "${ItemPayload.APP_SCHEME}$packageName"
+
+    /** "github.com", or the app's name. */
+    fun targetLabel(context: Context): String = webDomain?.removePrefix("www.") ?: appName(context, packageName)
 
     companion object {
         private val codeWords = listOf("otp", "one-time", "onetime", "2fa", "mfa", "totp", "verification code", "verificationcode",
                                        "security code", "auth code", "authcode", "authentication code", "two-factor", "twofactor")
         private val userWords = listOf("user", "email", "e-mail", "login", "account", "phone")
+
+        fun appName(context: Context, pkg: String): String = runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
 
         fun parse(structure: AssistStructure): Form {
             var web: String? = null
@@ -139,32 +223,3 @@ data class Form(val packageName: String, val webDomain: String?, val username: A
     }
 }
 
-/** Opened from the "Unlock VaultSpec Pass" suggestion: unlocks, then hands back the suggestions for the screen. */
-class AutofillActivity : androidx.fragment.app.FragmentActivity() {
-    private val store get() = (application as PassApplication).store
-
-    override fun onCreate(savedInstanceState: android.os.Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        @Suppress("DEPRECATION")
-        val structure = intent.getParcelableExtra<AssistStructure>(AutofillManager.EXTRA_ASSIST_STRUCTURE) ?: return finish()
-        val form = Form.parse(structure)
-        setContent {
-            com.vaultspec.pass.ui.PassTheme {
-                val phase by store.phase.collectAsState()
-                if (phase == PassStore.Phase.Locked) com.vaultspec.pass.ui.LockScreen(store)
-                LaunchedEffect(phase) {
-                    when (phase) {
-                        PassStore.Phase.Unlocked -> {
-                            val response = PassAutofillService.response(this@AutofillActivity, store, form)
-                            setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response))
-                            finish()
-                        }
-                        PassStore.Phase.Locked -> Unit
-                        else -> finish()
-                    }
-                }
-            }
-        }
-    }
-}

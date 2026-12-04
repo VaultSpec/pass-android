@@ -168,6 +168,14 @@ data class ItemPayload(val fields: JsonObject) {
     val favorite get() = fields["favorite"]?.let { runCatching { it.jsonPrimitive.booleanOrNull }.getOrNull() } ?: false
     val urls: List<String>
         get() = (fields["urls"] as? JsonArray)?.map { it.string() }?.filter { it.isNotEmpty() } ?: emptyList()
+    /** Websites: [urls] without the Android apps linked to the item. */
+    val websites: List<String> get() = urls.filterNot { it.startsWith(APP_SCHEME, ignoreCase = true) }
+    /** Package names of the Android apps the item fills in (saved in [urls] as `androidapp://<package>`, like 1Password). */
+    val linkedApps: List<String> get() = urls.filter { it.startsWith(APP_SCHEME, ignoreCase = true) }.map { it.substring(APP_SCHEME.length).trim() }.filter { it.isNotEmpty() }
+    /** A copy that also fills on [url] (a website, or `androidapp://<package>`); unchanged if it's already there. */
+    fun withUrl(url: String): ItemPayload =
+        if (urls.any { it.equals(url, ignoreCase = true) }) this
+        else ItemPayload(JsonObject(fields + ("urls" to JsonArray((urls + url).map(::JsonPrimitive)))))
     val customFields: List<CustomField>
         get() = (fields["fields"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::CustomField) } ?: emptyList()
     val attachments: List<Attachment>
@@ -272,6 +280,8 @@ data class ItemPayload(val fields: JsonObject) {
         ItemPayload(JsonObject(if (files.isEmpty()) fields - "attachments" else fields + ("attachments" to JsonArray(files.map { it.json() }))))
 
     companion object {
+        const val APP_SCHEME = "androidapp://"
+
         fun new(type: ItemType) = ItemPayload(JsonObject(mapOf(
             "type" to JsonPrimitive(type.wire), "title" to JsonPrimitive(""), "favorite" to JsonPrimitive(false),
         )))

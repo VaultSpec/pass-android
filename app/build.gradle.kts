@@ -93,6 +93,8 @@ dependencies {
 
     // Passkey and password provider for Credential Manager (Android 14+)
     implementation("androidx.credentials:credentials:1.5.0")
+    // Autofill suggestions shown in the keyboard (Android 11+)
+    implementation("androidx.autofill:autofill:1.1.0")
 
     // One-time code QR codes: the camera in the app (CameraX), read with ZXing, as are screenshots
     implementation("androidx.camera:camera-camera2:1.4.1")
