@@ -130,7 +130,7 @@ class ApiClient(
     private fun badResponse() = ApiException(200, "bad_response", "VaultSpec Cloud sent a response this version can't read.")
 
     suspend fun cloudVerify(email: String, password: String, code: String): CloudTokens = decode(serializer(),
-        send("POST", "/v1/auth/login/verify", obj { put("email", email); put("password", password); put("code", code) }, null, cloudBaseUrl))
+        send("POST", "/v1/auth/login/verify", obj { put("email", email); put("password", password); put("code", code); put("device", "android") }, null, cloudBaseUrl))
 
     suspend fun cloudRefresh(refreshToken: String): CloudTokens = decode(serializer(),
         send("POST", "/v1/auth/refresh", obj { put("refreshToken", refreshToken) }, null, cloudBaseUrl))
