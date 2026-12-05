@@ -57,6 +57,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.CurrencyBitcoin
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.CurrencyRupee
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Event
@@ -156,6 +158,8 @@ val ItemType.icon: ImageVector
         ItemType.EMAIL_ACCOUNT -> Icons.Rounded.AlternateEmail
         ItemType.PASSPORT -> Icons.Rounded.FlightTakeoff
         ItemType.DRIVER_LICENSE -> Icons.Rounded.DirectionsCar
+        ItemType.AADHAAR -> Icons.Rounded.Fingerprint
+        ItemType.PAN -> Icons.Rounded.CurrencyRupee
         ItemType.MEMBERSHIP -> Icons.Rounded.CardMembership
         ItemType.ONE_TIME_CODE -> Icons.Rounded.Timer
         ItemType.ENVIRONMENT -> Icons.Rounded.DataObject
@@ -181,6 +185,8 @@ val ItemType.tint: Color
         ItemType.EMAIL_ACCOUNT -> Color(0xFF38BDF8)
         ItemType.PASSPORT -> Color(0xFFC084FC)
         ItemType.DRIVER_LICENSE -> Color(0xFF4ADE80)
+        ItemType.AADHAAR -> Color(0xFFFB923C)
+        ItemType.PAN -> Color(0xFF60A5FA)
         ItemType.MEMBERSHIP -> Color(0xFFFB7185)
         ItemType.ONE_TIME_CODE -> Color(0xFF5EEAD4)
         ItemType.ENVIRONMENT -> Color(0xFF86EFAC)
@@ -205,6 +211,8 @@ val ItemType.blurb: String
         ItemType.EMAIL_ACCOUNT -> "Mailbox login and server settings"
         ItemType.PASSPORT -> "Passport number and dates"
         ItemType.DRIVER_LICENSE -> "License number, class and expiry"
+        ItemType.AADHAAR -> "Aadhaar number, VID and address"
+        ItemType.PAN -> "PAN, name and date of birth"
         ItemType.MEMBERSHIP -> "Loyalty, gym or club membership"
         ItemType.ONE_TIME_CODE -> "Two-factor codes for an account"
         ItemType.ENVIRONMENT -> "A project's KEY=value variables"
@@ -215,7 +223,7 @@ val ItemType.blurb: String
 val newItemGroups: List<Pair<String, List<ItemType>>> = listOf(
     "Popular" to listOf(ItemType.LOGIN, ItemType.PASSWORD, ItemType.NOTE, ItemType.ONE_TIME_CODE, ItemType.API_CREDENTIAL),
     "Finance" to listOf(ItemType.CARD, ItemType.BANK_ACCOUNT, ItemType.CRYPTO_WALLET),
-    "Identity" to listOf(ItemType.IDENTITY, ItemType.PASSPORT, ItemType.DRIVER_LICENSE, ItemType.MEMBERSHIP),
+    "Identity" to listOf(ItemType.IDENTITY, ItemType.AADHAAR, ItemType.PAN, ItemType.PASSPORT, ItemType.DRIVER_LICENSE, ItemType.MEMBERSHIP),
     "Infrastructure" to listOf(ItemType.SERVER, ItemType.DATABASE, ItemType.SSH_KEY, ItemType.ENVIRONMENT, ItemType.WIFI, ItemType.EMAIL_ACCOUNT,
                                ItemType.SOFTWARE_LICENSE),
 )

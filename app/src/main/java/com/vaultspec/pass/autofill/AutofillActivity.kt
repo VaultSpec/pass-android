@@ -103,7 +103,8 @@ class AutofillActivity : FragmentActivity() {
     }
 
     private fun fill(item: Item, form: Form) {
-        val values = PassAutofillService.loginValues(item, form, codeToo = true)
+        val values = if (item.payload.type == ItemType.LOGIN || item.payload.oneTimeCodes.isNotEmpty() && form.isLogin)
+            PassAutofillService.loginValues(item, form, codeToo = true) else FormFields.values(item, form)
         if (values.isEmpty()) {
             Toast.makeText(this, "${item.payload.displayTitle} has nothing to fill here.", Toast.LENGTH_SHORT).show()
             return
@@ -136,16 +137,22 @@ private fun PickLogin(store: PassStore, form: Form, onFill: (Item, Form) -> Unit
     val matching = remember(items, form) {
         (form.webDomain?.let(store::itemsMatching) ?: store.itemsForApp(form.packageName)).map { it.id }.toSet()
     }
-    val wanted = if (form.username != null || form.password != null) setOf(ItemType.LOGIN) else null
+    val loginForm = form.username != null || form.password != null
     val shown = items
-        .filter { wanted == null && it.payload.oneTimeCodes.isNotEmpty() || wanted != null && it.payload.type in wanted }
+        .filter {
+            when {
+                loginForm -> it.payload.type == ItemType.LOGIN
+                form.code != null && it.payload.oneTimeCodes.isNotEmpty() -> true
+                else -> FormFields.values(it, form).isNotEmpty()
+            }
+        }
         .filter { query.isBlank() || it.payload.matches(query) }
         .sortedWith(compareByDescending<Item> { it.id in matching }.thenBy { it.payload.displayTitle.lowercase() })
 
     Column(Modifier.fillMaxSize().spotlight().safeDrawingPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Fill with VaultSpec Pass", style = MaterialTheme.typography.titleLarge)
+                Text(if (loginForm) "Fill with VaultSpec Pass" else "Fill from VaultSpec Pass", style = MaterialTheme.typography.titleLarge)
                 Text(target, style = MaterialTheme.typography.bodyMedium, color = Palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             RoundAction(Icons.Outlined.Close, "Close", onClose, bordered = true)
@@ -154,13 +161,13 @@ private fun PickLogin(store: PassStore, form: Form, onFill: (Item, Form) -> Unit
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyState(Icons.Outlined.Search, if (query.isBlank()) "Nothing to fill" else "No results",
-                           if (query.isBlank()) "Save a login in VaultSpec Pass first." else "Try another name, user name or website.")
+                           if (query.isBlank()) if (loginForm) "Save a login in VaultSpec Pass first." else "Save a card, identity, Aadhaar or PAN in VaultSpec Pass first." else "Try another name, user name or website.")
             }
         } else LazyColumn(contentPadding = PaddingValues(vertical = Space.md)) {
             items(shown, key = { it.id }) { item ->
                 Row(Modifier.fillMaxWidth().clickable {
                     // Already saved for this website or app: just fill
-                    if (item.id in matching || item.payload.urls.any { it.equals(form.rememberUrl, ignoreCase = true) }) onFill(item, form)
+                    if (!loginForm || item.id in matching || item.payload.urls.any { it.equals(form.rememberUrl, ignoreCase = true) }) onFill(item, form)
                     else asking = item
                 }.padding(horizontal = Space.lg, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {

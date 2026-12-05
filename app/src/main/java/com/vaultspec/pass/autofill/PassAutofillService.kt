@@ -50,6 +50,8 @@ class PassAutofillService : AutofillService() {
         val structure = request.fillContexts.lastOrNull()?.structure ?: return callback.onSuccess(null)
         val form = Form.parse(structure)
         if (form.packageName == packageName || form.isEmpty) return callback.onSuccess(null)
+        // A lone email or phone box (newsletter, chat) isn't worth a suggestion
+        if (!form.isLogin && form.slots.keys.none { it.group != Role.Group.PERSON } && !FormFields.personForm(form)) return callback.onSuccess(null)
         val ui = Suggestions(this, if (Build.VERSION.SDK_INT >= 30) request.inlineSuggestionsRequest else null)
         when (store.phase.value) {
             PassStore.Phase.Unlocked -> callback.onSuccess(response(this, store, form, ui))
@@ -83,6 +85,12 @@ class PassAutofillService : AutofillService() {
                 for (item in items.filter { it.payload.type == ItemType.LOGIN }) {
                     val values = loginValues(item, form)
                     if (values.isNotEmpty()) builder.addDataset(ui.dataset(values, item.payload.displayTitle, item.payload.username.ifBlank { null }))
+                }
+            }
+            // Cards, identities, Aadhaar and PAN for the fields they fit
+            if (form.slots.isNotEmpty()) {
+                for (item in store.items.value.filter { FormFields.suggests(it, form) }.take(12)) {
+                    builder.addDataset(ui.dataset(FormFields.values(item, form), item.payload.displayTitle, item.payload.subtitle.ifBlank { item.payload.type.label }))
                 }
             }
             builder.addDataset(ui.searchDataset(form.ids, AutofillActivity.sender(context, form, pick = true)))
@@ -169,8 +177,11 @@ class Suggestions(private val context: Context, private val inline: android.view
 }
 
 /** The fields worth filling on a screen, and whose screen it is. */
-data class Form(val packageName: String, val webDomain: String?, val username: AutofillId?, val password: AutofillId?, val code: AutofillId?) {
-    val ids get() = listOfNotNull(username, password, code)
+data class Form(val packageName: String, val webDomain: String?, val username: AutofillId?, val password: AutofillId?, val code: AutofillId?,
+                /** Card, name, address and ID fields. */
+                val slots: Map<Role, Slot> = emptyMap()) {
+    val ids get() = (listOfNotNull(username, password, code) + slots.values.map { it.id }).distinct()
+    val isLogin get() = username != null || password != null || code != null
     val isEmpty get() = ids.isEmpty()
     /** What "remember" saves on a login: the website in a browser, else the app. */
     val rememberUrl get() = webDomain?.let { "https://$it" } ?: "${ItemPayload.APP_SCHEME}$packageName"
@@ -193,10 +204,15 @@ data class Form(val packageName: String, val webDomain: String?, val username: A
             var username: AutofillId? = null
             var password: AutofillId? = null
             var code: AutofillId? = null
+            val slots = linkedMapOf<Role, Slot>()
             fun visit(node: AssistStructure.ViewNode) {
                 if (web == null) node.webDomain?.takeIf { it.isNotBlank() }?.let { web = it.lowercase() }
                 val id = node.autofillId
-                if (id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT && node.visibility == View.VISIBLE) {
+                val role = if (id != null && node.visibility == View.VISIBLE) FormFields.role(node) else null
+                if (role != null && role !in slots) FormFields.slot(node, id!!)?.let { slots[role] = it }
+                // A card's security code or an ID number isn't a password or user name
+                val forLogin = role == null || role.group == Role.Group.PERSON
+                if (forLogin && id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT && node.visibility == View.VISIBLE) {
                     val hints = node.autofillHints.orEmpty().map { it.lowercase() }
                     val text = listOfNotNull(node.idEntry, node.hint, node.htmlInfo?.attributes?.firstOrNull { it.first == "name" }?.second,
                                              node.htmlInfo?.attributes?.firstOrNull { it.first == "autocomplete" }?.second)
@@ -218,7 +234,9 @@ data class Form(val packageName: String, val webDomain: String?, val username: A
             for (i in 0 until structure.windowNodeCount) visit(structure.getWindowNodeAt(i).rootViewNode)
             // A user name on its own is too often a search box; only fill it alongside a password
             if (password == null) username = null
-            return Form(structure.activityComponent.packageName, web, username, password, code)
+            // A login's user name is filled as a login, not as an identity's email or phone
+            if (password != null) { slots.remove(Role.EMAIL); slots.remove(Role.PHONE) }
+            return Form(structure.activityComponent.packageName, web, username, password, code, slots)
         }
     }
 }

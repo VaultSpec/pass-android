@@ -109,6 +109,15 @@ enum class ItemType(val wire: String, val label: String, val fields: List<FieldS
         FieldSpec("license_class", "Class", FieldKind.TEXT), FieldSpec("authority", "Issuing Authority", FieldKind.TEXT),
         FieldSpec("expires", "Expires", FieldKind.DATE),
     )),
+    AADHAAR("aadhaar", "Aadhaar", listOf(
+        FieldSpec("full_name", "Full Name", FieldKind.TEXT), FieldSpec("aadhaar_number", "Aadhaar Number", FieldKind.CONCEALED),
+        FieldSpec("vid", "Virtual ID (VID)", FieldKind.CONCEALED), FieldSpec("birthday", "Date of Birth", FieldKind.DATE),
+        FieldSpec("address", "Address", FieldKind.MULTILINE),
+    )),
+    PAN("pan", "PAN Card", listOf(
+        FieldSpec("full_name", "Full Name", FieldKind.TEXT), FieldSpec("pan_number", "PAN", FieldKind.TEXT),
+        FieldSpec("father_name", "Father's Name", FieldKind.TEXT), FieldSpec("birthday", "Date of Birth", FieldKind.DATE),
+    )),
     MEMBERSHIP("membership", "Membership", listOf(
         FieldSpec("organization", "Organization", FieldKind.TEXT), FieldSpec("member_name", "Member Name", FieldKind.TEXT),
         FieldSpec("member_id", "Member ID", FieldKind.TEXT), FieldSpec("pin", "PIN", FieldKind.CONCEALED),
@@ -240,6 +249,8 @@ data class ItemPayload(val fields: JsonObject) {
             ItemType.EMAIL_ACCOUNT -> text("email")
             ItemType.PASSPORT -> listOf(text("full_name"), text("nationality")).filter { it.isNotEmpty() }.joinToString(" · ")
             ItemType.DRIVER_LICENSE -> listOf(text("full_name"), text("license_class")).filter { it.isNotEmpty() }.joinToString(" · ")
+            ItemType.AADHAAR -> listOf(text("full_name"), last4(text("aadhaar_number")) ?: "").filter { it.isNotEmpty() }.joinToString(" · ")
+            ItemType.PAN -> listOf(text("full_name"), text("pan_number")).filter { it.isNotEmpty() }.joinToString(" · ")
             ItemType.MEMBERSHIP -> listOf(text("organization"), text("member_id")).filter { it.isNotEmpty() }.joinToString(" · ")
             ItemType.ONE_TIME_CODE -> username.ifBlank { text("issuer") }
             ItemType.ENVIRONMENT -> variables.size.let { n ->
