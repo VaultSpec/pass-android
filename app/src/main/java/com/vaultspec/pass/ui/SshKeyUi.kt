@@ -96,6 +96,7 @@ fun GenerateSshKeySheet(defaultComment: String, onDismiss: () -> Unit, onGenerat
             SegmentedControl(SshKeys.Algorithm.entries.map { it to it.label }, algorithm, { algorithm = it })
             Text(when (algorithm) {
                 SshKeys.Algorithm.ED25519 -> "Recommended. Short, fast and supported by GitHub, GitLab and OpenSSH 6.5 or later."
+                SshKeys.Algorithm.ECDSA_P256 -> "For servers and security policies that require NIST curves (FIPS)."
                 SshKeys.Algorithm.RSA_4096 -> "For older servers and devices that don't accept Ed25519."
             }, style = MaterialTheme.typography.bodySmall, color = Palette.muted, modifier = Modifier.padding(horizontal = Space.sm))
             PassField(comment, { comment = it }, "Comment", imeAction = androidx.compose.ui.text.input.ImeAction.Done)

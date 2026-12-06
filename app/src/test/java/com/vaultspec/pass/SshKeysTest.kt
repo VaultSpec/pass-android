@@ -47,6 +47,15 @@ class SshKeysTest {
         assertEquals(v.str("fingerprint"), pair.fingerprint)
     }
 
+    @Test fun writesEcdsaLikeTheReference() {
+        val v = vectors.getValue("generate").jsonArray.map { it.jsonObject }.first { it.str("key_type") == "ecdsa-sha2-nistp256" }
+        val pair = SshKeys.ecdsaP256(v.big("scalar"), v.str("comment"), v.checkint())
+        assertEquals(v.str("private_key"), pair.privateKey)
+        assertEquals(v.str("public_key"), pair.publicKey)
+        assertEquals(v.str("fingerprint"), pair.fingerprint)
+        assertEquals("ecdsa-sha2-nistp256", pair.keyType)
+    }
+
     @Test fun readsEveryFormat() {
         for (v in vectors.getValue("parse").jsonArray.map { it.jsonObject }) {
             val name = v.str("name")
@@ -90,7 +99,7 @@ class SshKeysTest {
             assertFalse(parsed.encrypted)
             assertEquals(pair.publicKey, parsed.publicKey)
             assertTrue(SshKeys.matches(parsed, pair.publicKey) == true)
-            assertEquals(if (algorithm == SshKeys.Algorithm.ED25519) "Ed25519" else "RSA 4096", SshKeys.describe(pair.publicKey))
+            assertEquals(algorithm.label, SshKeys.describe(pair.publicKey))
         }
         assertNull(SshKeys.fingerprint("not a key"))
     }

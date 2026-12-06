@@ -5,13 +5,16 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
 import org.bouncycastle.asn1.pkcs.RSAPrivateKey
+import org.bouncycastle.crypto.ec.CustomNamedCurves
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.RSAPrivateCrtKey
+import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 
 /**
@@ -19,7 +22,7 @@ import java.util.Base64
  * Writes OpenSSH files exactly as `ssh-keygen` does, and reads OpenSSH, PKCS#1 and PKCS#8 keys.
  */
 object SshKeys {
-    enum class Algorithm(val label: String) { ED25519("Ed25519"), RSA_4096("RSA 4096") }
+    enum class Algorithm(val label: String) { ED25519("Ed25519"), ECDSA_P256("ECDSA P-256"), RSA_4096("RSA 4096") }
 
     /** A key pair ready to store: OpenSSH private key text and its authorized_keys line. */
     data class KeyPair(val privateKey: String, val publicKey: String, val fingerprint: String, val keyType: String)
@@ -41,6 +44,10 @@ object SshKeys {
         val checkint = ByteBuffer.wrap(VSP.randomBytes(4)).int
         return when (algorithm) {
             Algorithm.ED25519 -> ed25519(VSP.randomBytes(32), comment, checkint)
+            Algorithm.ECDSA_P256 -> {
+                val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair().private as ECPrivateKey
+                ecdsaP256(key.s, comment, checkint)
+            }
             Algorithm.RSA_4096 -> {
                 val key = KeyPairGenerator.getInstance("RSA").apply { initialize(4096) }.generateKeyPair().private as RSAPrivateCrtKey
                 rsa(key.modulus, key.publicExponent, key.privateExponent, key.primeP, key.primeQ, key.crtCoefficient, comment, checkint)
@@ -53,6 +60,13 @@ object SshKeys {
         val blob = string("ssh-ed25519") + string(public)
         val fields = blob + string(seed + public)
         return pair(blob, fields, comment, checkint)
+    }
+
+    /** A P-256 key from its private scalar, as `ssh-keygen -t ecdsa` writes it. */
+    fun ecdsaP256(scalar: BigInteger, comment: String, checkint: Int): KeyPair {
+        val point = CustomNamedCurves.getByName("secp256r1").g.multiply(scalar).normalize().getEncoded(false)
+        val blob = string("ecdsa-sha2-nistp256") + string("nistp256") + string(point)
+        return pair(blob, blob + mpint(scalar), comment, checkint)
     }
 
     /** [iqmp] is q⁻¹ mod p (Java's CRT coefficient). */
