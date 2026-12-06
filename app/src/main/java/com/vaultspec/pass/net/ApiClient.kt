@@ -176,6 +176,17 @@ class ApiClient(
         authorized("POST", "/auth/password", json.encodeToString(ChangePassword.serializer(), ChangePassword(VSP.b64(currentAuthKey), new, unlockMode)))
     }
 
+    @Serializable private data class ResetSecondPassword(
+        val cloud_token: String, val account_password: String, val new: VSP.NewCredentials,
+        val unlock_mode: String, val signature: VSP.Signature,
+    )
+
+    /** Forgot the second password: replaces it from this device, where the vault is open. */
+    suspend fun resetSecondPassword(cloudToken: String, accountPassword: String, new: VSP.NewCredentials, signature: VSP.Signature) {
+        authorized("POST", "/auth/second-password/reset", json.encodeToString(ResetSecondPassword.serializer(),
+            ResetSecondPassword(cloudToken, accountPassword, new, "second_password", signature)))
+    }
+
     suspend fun deleteAccount(authKey: ByteArray) {
         authorized("DELETE", "/auth/account", json.encodeToString(JsonObject.serializer(), buildJsonObject { put("auth_key", VSP.b64(authKey)) }))
         clear()

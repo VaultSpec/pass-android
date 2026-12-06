@@ -236,7 +236,7 @@ private fun ExtraSecurityScreen(store: PassStore, onBack: () -> Unit) {
         Text("With a second password, your account password signs you in but can't open your vault. Even someone with your account password, or VaultSpec's servers, can't read it. If you forget the second password, only your recovery key gets you back in.",
              style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
         if (store.usesSecondPassword) {
-            SegmentedControl(listOf("change" to "Change", "remove" to "Turn Off"), mode, { mode = it; first = ""; new = ""; confirmation = ""; error = null })
+            SegmentedControl(listOf("change" to "Change", "forgot" to "Forgot It", "remove" to "Turn Off"), mode, { mode = it; first = ""; new = ""; confirmation = ""; error = null })
         }
         when (mode) {
             "add" -> {
@@ -255,6 +255,17 @@ private fun ExtraSecurityScreen(store: PassStore, onBack: () -> Unit) {
                 StrengthMeter(new)
                 ErrorText(error)
                 PrimaryButton("Save", { run { store.changeSecondPassword(first, new, confirmation) } }, working = working,
+                              enabled = first.isNotEmpty() && new.isNotEmpty())
+            }
+            "forgot" -> {
+                Text("Your vault is open here, so you can set a new second password with your account password. It takes the place of the one you forgot on every device.",
+                     style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
+                PassField(first, { first = it }, "Account password", icon = Icons.Outlined.Lock, secret = true)
+                PassField(new, { new = it }, "New second password", icon = Icons.Outlined.Key, secret = true)
+                PassField(confirmation, { confirmation = it }, "Confirm new second password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Done)
+                StrengthMeter(new)
+                ErrorText(error)
+                PrimaryButton("Set New Password", { run { store.resetSecondPassword(first, new, confirmation) } }, working = working,
                               enabled = first.isNotEmpty() && new.isNotEmpty())
             }
             else -> {

@@ -269,6 +269,10 @@ object VSP {
 
     fun rotationMessage(userId: String, newKeys: PublicKeys) = "vsp:v1:rotate:$userId:".toByteArray() + newKeys.encoded
 
+    /** Signed to replace a forgotten second password from a device where the vault is open (protocol §5). */
+    fun resetUnlockMessage(userId: String, salt: ByteArray, authKey: ByteArray) =
+        "vsp:v1:reset-unlock:$userId:".toByteArray() + salt + authKey
+
     @Serializable
     data class Signature(val v: Int, val ed25519: String, val mldsa65: String)
 

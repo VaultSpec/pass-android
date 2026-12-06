@@ -53,6 +53,12 @@ class PassStore(context: Context) {
         const val MIN_PASSWORD = 10
         val wrongPassword get() = UserException("Incorrect password.")
         val conflict get() = UserException("This item was changed on another device. Your copy has been updated; make your edit again.")
+
+        /** What to do about a forgotten unlock password. It never reaches VaultSpec, so it can't be reset by email. */
+        fun forgotUnlockHelp(previous: Boolean): String = if (previous)
+            "Use your recovery key at pass.vaultspec.me. Without it, your vault can't be opened with your new password, and no one at VaultSpec can open it for you."
+        else
+            "We can't reset a second password: it never reaches VaultSpec. If your vault is open on another device, or opens there with Face ID, Touch ID or your fingerprint, set a new one there in Settings ▸ Extra Security ▸ Forgot It (you'll need your account password). Otherwise use your recovery key at pass.vaultspec.me. Without either, your vault can't be opened, and no one at VaultSpec can open it for you."
     }
 
     private val local = LocalStore(context)
@@ -586,6 +592,30 @@ class PassStore(context: Context) {
         checkNew(new, confirmation)
         val master = verifyUnlockPassword(saved, current, UserException("Incorrect second password."))
         reseal(saved, master, new, "second_password")
+    }
+
+    /**
+     * Forgot the second password: sets a new one from here, where the vault is open, with the account password.
+     * Signed with the account's keys, so only a device with the open vault can do it. There's no email reset.
+     */
+    suspend fun resetSecondPassword(accountPassword: String, new: String, confirmation: String) {
+        val saved = account
+        val key = accountKey
+        val keys = privateKeys
+        if (saved == null || key == null || keys == null || !saved.usesSecondPassword) throw UserException("Unlock your vault first.")
+        checkNew(new, confirmation)
+        if (new == accountPassword) throw UserException("Use a different password from your account password.")
+        val credentials = withContext(Dispatchers.Default) { VSP.credentials(new, key) }
+        val signature = VSP.sign(keys, VSP.resetUnlockMessage(saved.user_id, VSP.unb64(credentials.salt), VSP.unb64(credentials.auth_key)))
+        try {
+            api.resetSecondPassword(freshCloudAccess(), accountPassword, credentials, signature)
+        } catch (e: ApiClient.ApiException) {
+            if (e.code == "invalid_credentials") throw UserException("Incorrect account password.")
+            throw e
+        }
+        val updated = saved.copy(kdf = credentials.kdf, salt = credentials.salt, account_key_password = credentials.account_key_password)
+        local.saveAccount(updated)
+        account = updated
     }
 
     /** Back to unlocking with the account password, which VaultSpec confirms first. */

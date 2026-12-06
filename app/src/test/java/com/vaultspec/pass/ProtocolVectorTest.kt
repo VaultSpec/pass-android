@@ -141,4 +141,12 @@ class ProtocolVectorTest {
         val wrapped = VSP.wrapVaultKey(key, publicKeys, "v", "u")
         assertArrayEquals(key, VSP.unwrapVaultKey(wrapped, account.privateKeys, "v", "u"))
     }
+
+    /** The same bytes the server (and the web app and PassCore tests) expect. */
+    @Test fun resetUnlockMessageMatchesTheServer() {
+        val message = VSP.resetUnlockMessage("5d0c2f1e-0000-4000-8000-000000000001",
+            ByteArray(16) { it.toByte() }, ByteArray(32) { it.toByte() })
+        assertEquals("dnNwOnYxOnJlc2V0LXVubG9jazo1ZDBjMmYxZS0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDE6AAECAwQFBgcICQoLDA0ODwABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+            java.util.Base64.getEncoder().encodeToString(message))
+    }
 }

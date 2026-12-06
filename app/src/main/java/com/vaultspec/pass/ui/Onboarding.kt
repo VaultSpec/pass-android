@@ -386,6 +386,7 @@ fun LockScreen(store: PassStore) {
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var showingHelp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as FragmentActivity
     val p = Palette
@@ -427,9 +428,17 @@ fun LockScreen(store: PassStore) {
         }
         ErrorText(error)
         PrimaryButton("Unlock", { unlock() }, working = working, workingText = "Unlocking…", enabled = password.isNotEmpty())
+        if (store.usesSecondPassword) {
+            TextButton(onClick = { showingHelp = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Forgot your second password?", color = p.muted, textAlign = TextAlign.Center)
+            }
+        }
         TextButton(onClick = { confirmSignOut = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("Not you? Sign out", color = p.muted, textAlign = TextAlign.Center)
         }
+    }
+    if (showingHelp) {
+        InfoDialog("Forgot your password?", PassStore.forgotUnlockHelp(previous = false), onDismiss = { showingHelp = false })
     }
     if (confirmSignOut) {
         ConfirmDialog("Sign out of VaultSpec Pass?", "Your vault stays in your account. You'll need your password to sign in again.",
@@ -444,6 +453,7 @@ fun UnlockPasswordScreen(store: PassStore, previous: Boolean) {
     var password by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var showingHelp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     BackHandler { store.cancelSignUp() }
     val submit = {
@@ -467,7 +477,13 @@ fun UnlockPasswordScreen(store: PassStore, previous: Boolean) {
                   secret = true, imeAction = ImeAction.Go, onDone = { submit() })
         ErrorText(error)
         PrimaryButton("Unlock", { submit() }, working = working, workingText = "Unlocking…", enabled = password.isNotEmpty())
+        TextButton(onClick = { showingHelp = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            Text(if (previous) "Forgot your previous password?" else "Forgot your second password?", color = Palette.muted)
+        }
         TextButton(onClick = { store.cancelSignUp() }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel", color = Palette.muted) }
+    }
+    if (showingHelp) {
+        InfoDialog("Forgot your password?", PassStore.forgotUnlockHelp(previous), onDismiss = { showingHelp = false })
     }
 }
 

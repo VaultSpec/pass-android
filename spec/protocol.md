@@ -111,6 +111,7 @@ A signature is valid only if **both** parts verify.
 |---|---|---|
 | `"vsp:v1:public-keys:" ‖ encoded(public)` | The keys themselves | Proves the uploader holds them (sign-up) |
 | `"vsp:v1:rotate:" ‖ user_id ‖ ":" ‖ encoded(new public)` | The **current** keys | Key rotation; a stolen session can't swap keys |
+| `"vsp:v1:reset-unlock:" ‖ user_id ‖ ":" ‖ salt (16 bytes) ‖ authKey (32 bytes)` | The account's keys | Replacing a forgotten second password from a device where the vault is open (`POST /auth/second-password/reset`, which also needs the account password); a stolen session can't lock the owner out |
 
 ## 6. Vaults and items
 
@@ -154,6 +155,8 @@ top-level strings; blank ones are left out. Dates are `YYYY-MM-DD`.
 | `email_account` | `email`, `password`, `imap_server`, `smtp_server` |
 | `passport` | `full_name`, `passport_number`, `nationality`, `issued`, `expires` |
 | `driver_license` | `full_name`, `license_number`, `license_class`, `authority`, `expires` |
+| `aadhaar` | `full_name`, `aadhaar_number` (12 digits, as typed), `vid` (16-digit Virtual ID), `birthday`, `address` |
+| `pan` | `full_name`, `pan_number` (10 characters, e.g. `ABCDE1234F`), `father_name`, `birthday` |
 | `membership` | `organization`, `member_name`, `member_id`, `pin`, `expires` |
 | `one_time_code` | `issuer`, `username`, `totp` (a code without a password, e.g. for an account signed in elsewhere) |
 | `environment` | `project`, `stage`, `variables` (array, see *Environments*) |
