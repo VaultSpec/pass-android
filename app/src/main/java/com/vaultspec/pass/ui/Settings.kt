@@ -96,6 +96,11 @@ fun SettingsScreen(store: PassStore) {
                              style = MaterialTheme.typography.bodySmall, color = colors.muted)
                     }
                 }
+                RowGroup(title = "Appearance") {
+                    Box(Modifier.padding(Space.lg)) {
+                        SegmentedControl(Appearance.choices, Appearance.mode(context).value, { Appearance.set(context, it) })
+                    }
+                }
                 RowGroup(title = "Vaults") {
                     Action("Vaults & File Storage", Icons.Outlined.Folder, detail = "${vaults.size}") { page = "vaults" }
                 }

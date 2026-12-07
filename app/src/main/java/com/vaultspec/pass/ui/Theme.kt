@@ -1,5 +1,8 @@
 package com.vaultspec.pass.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -18,8 +21,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -147,9 +156,52 @@ private val PassShapes = Shapes(
     medium = RoundedCornerShape(Radius.medium), large = RoundedCornerShape(Radius.large), extraLarge = RoundedCornerShape(Radius.large),
 )
 
+/** Light, dark, or the same as Android: kept in the app's preferences, read by every screen through [PassTheme]. */
+object Appearance {
+    const val SYSTEM = "system"
+    const val LIGHT = "light"
+    const val DARK = "dark"
+    val choices = listOf(SYSTEM to "System", LIGHT to "Light", DARK to "Dark")
+
+    private const val PREFS = "appearance"
+    private const val KEY = "mode"
+    private var state: MutableState<String>? = null
+
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun mode(context: Context): MutableState<String> =
+        state ?: mutableStateOf(prefs(context).getString(KEY, SYSTEM) ?: SYSTEM).also { state = it }
+
+    fun set(context: Context, mode: String) {
+        mode(context).value = mode
+        prefs(context).edit().putString(KEY, mode).apply()
+    }
+}
+
+private tailrec fun Context.activity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.activity()
+    else -> null
+}
+
 @Composable
 fun PassTheme(content: @Composable () -> Unit) {
-    val p = if (isSystemInDarkTheme()) DarkColors else LightColors
+    val dark = when (Appearance.mode(LocalContext.current).value) {
+        Appearance.DARK -> true
+        Appearance.LIGHT -> false
+        else -> isSystemInDarkTheme()
+    }
+    val p = if (dark) DarkColors else LightColors
+    // The status and navigation bar icons follow the app's choice, not only the system's
+    val view = LocalView.current
+    if (!view.isInEditMode) SideEffect {
+        view.context.activity()?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
     val base = if (p.dark) darkColorScheme() else lightColorScheme()
     val scheme = base.copy(
         primary = p.accentText, onPrimary = p.onAccent, primaryContainer = p.raised, onPrimaryContainer = p.text,
