@@ -52,6 +52,11 @@ class PassAutofillService : AutofillService() {
         if (form.packageName == packageName || form.isEmpty) return callback.onSuccess(null)
         // A lone email or phone box (newsletter, chat) isn't worth a suggestion
         if (!form.isLogin && form.slots.keys.none { it.group != Role.Group.PERSON } && !FormFields.personForm(form)) return callback.onSuccess(null)
+        // The first step of a sign-in: offered when the box says it's a user name, or a saved login is for this site or app
+        if (form.usernameOnly && !form.usernameExplicit &&
+            (store.phase.value != PassStore.Phase.Unlocked || itemsFor(store, form).none { it.payload.type == ItemType.LOGIN })) {
+            return callback.onSuccess(null)
+        }
         val ui = Suggestions(this, if (Build.VERSION.SDK_INT >= 30) request.inlineSuggestionsRequest else null)
         when (store.phase.value) {
             PassStore.Phase.Unlocked -> callback.onSuccess(response(this, store, form, ui))
@@ -68,12 +73,16 @@ class PassAutofillService : AutofillService() {
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = callback.onSuccess()
 
     companion object {
+        /** The logins and codes saved for the website (in a browser) or the app. */
+        fun itemsFor(store: PassStore, form: Form): List<Item> =
+            form.webDomain?.let(store::itemsMatching) ?: store.itemsForApp(form.packageName)
+
         /**
          * Suggestions for an open vault: codes for the site or app if there's a code field, logins if there's a login
          * form, then the Pass logo to search everything.
          */
         fun response(context: Context, store: PassStore, form: Form, ui: Suggestions): FillResponse {
-            val items = (form.webDomain?.let(store::itemsMatching) ?: store.itemsForApp(form.packageName)).take(20)
+            val items = itemsFor(store, form).take(20)
             val builder = FillResponse.Builder()
             form.code?.let { id ->
                 for (item in items) for ((_, label, code) in item.payload.oneTimeCodes) {
@@ -138,11 +147,19 @@ class Suggestions(private val context: Context, private val inline: android.view
         return builder.build()
     }
 
-    /** The Pass logo: opens the vault to pick any login. */
+    /**
+     * The Pass logo: opens the vault to pick any login. Pinned at the end next to other suggestions; on its own it's a
+     * titled chip, since keyboards hide a lone pinned chip.
+     */
     @Suppress("DEPRECATION")
     fun searchDataset(ids: List<AutofillId>, sender: IntentSender): Dataset {
         val menu = menu("VaultSpec Pass", "Search your vault")
-        val chip = if (slots > 0) inline(slots - 1, null, null, pinned = true) else null
+        val alone = next == 0
+        val chip = when {
+            slots <= 0 -> null
+            alone -> inline(0, "VaultSpec Pass", "Search vault", pinned = false)
+            else -> inline(slots - 1, null, null, pinned = true)
+        }
         val builder = Dataset.Builder(menu).setAuthentication(sender)
         for (id in ids) {
             if (chip != null && Build.VERSION.SDK_INT >= 30) builder.setValue(id, null, menu, chip) else builder.setValue(id, null, menu)
@@ -179,10 +196,14 @@ class Suggestions(private val context: Context, private val inline: android.view
 /** The fields worth filling on a screen, and whose screen it is. */
 data class Form(val packageName: String, val webDomain: String?, val username: AutofillId?, val password: AutofillId?, val code: AutofillId?,
                 /** Card, name, address and ID fields. */
-                val slots: Map<Role, Slot> = emptyMap()) {
+                val slots: Map<Role, Slot> = emptyMap(),
+                /** The user name field says it is one: "username" or "login", not only an email or phone box. */
+                val usernameExplicit: Boolean = false) {
     val ids get() = (listOfNotNull(username, password, code) + slots.values.map { it.id }).distinct()
     val isLogin get() = username != null || password != null || code != null
     val isEmpty get() = ids.isEmpty()
+    /** The first step of a two-step sign-in (Google, Microsoft, banks): a user name and nothing else. */
+    val usernameOnly get() = username != null && password == null && code == null && slots.keys.none { it.group != Role.Group.PERSON }
     /** What "remember" saves on a login: the website in a browser, else the app. */
     val rememberUrl get() = webDomain?.let { "https://$it" } ?: "${ItemPayload.APP_SCHEME}$packageName"
 
@@ -190,54 +211,52 @@ data class Form(val packageName: String, val webDomain: String?, val username: A
     fun targetLabel(context: Context): String = webDomain?.removePrefix("www.") ?: appName(context, packageName)
 
     companion object {
-        private val codeWords = listOf("otp", "one-time", "onetime", "2fa", "mfa", "totp", "verification code", "verificationcode",
-                                       "security code", "auth code", "authcode", "authentication code", "two-factor", "twofactor")
-        private val userWords = listOf("user", "email", "e-mail", "login", "account", "phone")
-
         fun appName(context: Context, pkg: String): String = runCatching {
             val pm = context.packageManager
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(pkg)
 
+        private fun info(node: AssistStructure.ViewNode) = FieldInfo(
+            hints = node.autofillHints.orEmpty().toList(),
+            idEntry = node.idEntry,
+            hint = node.hint,
+            description = node.contentDescription?.toString(),
+            html = node.htmlInfo?.attributes.orEmpty().associate { it.first.lowercase() to it.second },
+            inputType = node.inputType,
+            isText = node.autofillType == View.AUTOFILL_TYPE_TEXT,
+            visible = node.visibility == View.VISIBLE,
+        )
+
         fun parse(structure: AssistStructure): Form {
             var web: String? = null
-            var username: AutofillId? = null
-            var password: AutofillId? = null
-            var code: AutofillId? = null
-            val slots = linkedMapOf<Role, Slot>()
+            val nodes = mutableListOf<Pair<AutofillId, AssistStructure.ViewNode>>()
             fun visit(node: AssistStructure.ViewNode) {
                 if (web == null) node.webDomain?.takeIf { it.isNotBlank() }?.let { web = it.lowercase() }
-                val id = node.autofillId
-                val role = if (id != null && node.visibility == View.VISIBLE) FormFields.role(node) else null
-                if (role != null && role !in slots) FormFields.slot(node, id!!)?.let { slots[role] = it }
-                // A card's security code or an ID number isn't a password or user name
-                val forLogin = role == null || role.group == Role.Group.PERSON
-                if (forLogin && id != null && node.autofillType == View.AUTOFILL_TYPE_TEXT && node.visibility == View.VISIBLE) {
-                    val hints = node.autofillHints.orEmpty().map { it.lowercase() }
-                    val text = listOfNotNull(node.idEntry, node.hint, node.htmlInfo?.attributes?.firstOrNull { it.first == "name" }?.second,
-                                             node.htmlInfo?.attributes?.firstOrNull { it.first == "autocomplete" }?.second)
-                        .joinToString(" ").lowercase()
-                    val variation = node.inputType and InputType.TYPE_MASK_VARIATION
-                    val isPassword = node.inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
-                        variation in setOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-                                           InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
-                    when {
-                        code == null && (hints.any { "otp" in it || it == "onetimecode" } || "one-time-code" in text ||
-                            codeWords.any { it in text }) -> code = id
-                        password == null && (View.AUTOFILL_HINT_PASSWORD in hints || "current-password" in text || isPassword) -> password = id
-                        username == null && (hints.any { it == View.AUTOFILL_HINT_USERNAME || it == View.AUTOFILL_HINT_EMAIL_ADDRESS } ||
-                            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || userWords.any { it in text }) -> username = id
-                    }
-                }
+                node.autofillId?.let { if (node.autofillType != View.AUTOFILL_TYPE_NONE) nodes += it to node }
                 for (i in 0 until node.childCount) visit(node.getChildAt(i))
             }
             for (i in 0 until structure.windowNodeCount) visit(structure.getWindowNodeAt(i).rootViewNode)
-            // A user name on its own is too often a search box; only fill it alongside a password
-            if (password == null) username = null
-            // A login's user name is filled as a login, not as an identity's email or phone
+
+            val fields = nodes.map { info(it.second) }
+            val roles = fields.map { if (it.visible) FormFields.role(it) else null }
+            val slots = linkedMapOf<Role, Slot>()
+            for ((i, role) in roles.withIndex()) {
+                if (role != null && role !in slots) FormFields.slot(nodes[i].second, nodes[i].first)?.let { slots[role] = it }
+            }
+            // A card's security code or an ID number isn't a password or user name
+            val found = LoginFields.find(fields) { i -> roles[i] == null || roles[i]!!.group == Role.Group.PERSON }
+            val username = found.username?.let { nodes[it].first }
+            val password = found.password?.let { nodes[it].first }
+            val code = found.code?.let { nodes[it].first }
+            // A user name with no password is the first step of a sign-in only if the field says so; else it's
+            // too often a search or chat box
+            val keepUsername = username != null && (password != null || found.usernameNamed)
+            // Login fields are filled as a login, not as an identity's email or phone
+            val loginIds = setOfNotNull(username.takeIf { keepUsername }, password, code)
             if (password != null) { slots.remove(Role.EMAIL); slots.remove(Role.PHONE) }
-            return Form(structure.activityComponent.packageName, web, username, password, code, slots)
+            slots.entries.removeAll { it.value.id in loginIds }
+            return Form(structure.activityComponent.packageName, web, username.takeIf { keepUsername }, password, code, slots,
+                        usernameExplicit = keepUsername && found.usernameExplicit)
         }
     }
 }
-

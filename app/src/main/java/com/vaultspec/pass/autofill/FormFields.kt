@@ -30,16 +30,12 @@ object FormFields {
      * What a field is for, from its autofill hints, HTML `autocomplete`/`name`, view id and hint text.
      * Login fields (user name, password, one-time code) are found by [Form.parse] itself.
      */
-    fun role(node: AssistStructure.ViewNode): Role? {
-        val hints = node.autofillHints.orEmpty().joinToString(" ").lowercase()
-        val html = node.htmlInfo?.attributes.orEmpty()
-        val autocomplete = html.firstOrNull { it.first == "autocomplete" }?.second?.lowercase()?.trim().orEmpty()
-        val text = listOfNotNull(hints, node.idEntry, node.hint, autocomplete, html.firstOrNull { it.first == "name" }?.second,
-                                 html.firstOrNull { it.first == "id" }?.second, html.firstOrNull { it.first == "aria-label" }?.second,
-                                 html.firstOrNull { it.first == "placeholder" }?.second)
-            .joinToString(" ").lowercase().replace('_', ' ')
-        val variation = node.inputType and InputType.TYPE_MASK_VARIATION
-        val cls = node.inputType and InputType.TYPE_MASK_CLASS
+    fun role(f: FieldInfo): Role? {
+        val hints = f.hintsLower.joinToString(" ")
+        val autocomplete = f.autocomplete
+        val text = (hints + " " + f.text).replace('_', ' ')
+        val variation = f.inputType and InputType.TYPE_MASK_VARIATION
+        val cls = f.inputType and InputType.TYPE_MASK_CLASS
         // The HTML autocomplete token, when present, is the clearest signal
         when (autocomplete.substringAfterLast(' ')) {
             "cc-name" -> return Role.CARD_NAME

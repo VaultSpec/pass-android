@@ -11,15 +11,32 @@ fun hostIsWithin(host: String, domain: String): Boolean {
     return d.isNotEmpty() && (h == d || h.endsWith(".$d"))
 }
 
+/** "accounts.example.co.uk" → "example.co.uk". Covers the usual two-part endings; anything else keeps the last two labels. */
+fun registrableDomain(host: String): String {
+    val labels = host.lowercase().split('.').filter { it.isNotEmpty() }
+    if (labels.size <= 2) return labels.joinToString(".")
+    val lastTwo = labels.takeLast(2).joinToString(".")
+    val second = labels[labels.size - 2]
+    val three = lastTwo in twoPartSuffixes || (second in genericSecondLevel && labels.last().length == 2)
+    return labels.takeLast(if (three) 3 else 2).joinToString(".")
+}
+
+private val genericSecondLevel = setOf("co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "gen", "ind", "nic", "res", "firm")
+private val twoPartSuffixes = setOf("github.io", "gitlab.io", "pages.dev", "vercel.app", "netlify.app", "herokuapp.com", "blogspot.com",
+                                    "appspot.com", "azurewebsites.net", "cloudfront.net", "web.app", "firebaseapp.com")
+
 /**
- * Logins and one-time codes for [host]: the site itself or a parent domain of it, and the other way round
- * (an item for accounts.example.com is offered on example.com).
+ * Logins and one-time codes for [host]: any address on the same site, so an item for accounts.example.com is offered on
+ * example.com and login.example.com too.
  */
 fun PassStore.itemsMatching(host: String): List<Item> {
     val h = host.lowercase().removePrefix("www.")
     if (h.isEmpty()) return emptyList()
+    val site = registrableDomain(h)
     return items.value.filter { item ->
-        item.payload.urls.mapNotNull(ItemPayload::host).any { saved -> hostIsWithin(h, saved) || hostIsWithin(saved, h) }
+        item.payload.urls.mapNotNull(ItemPayload::host).any { saved ->
+            hostIsWithin(h, saved) || hostIsWithin(saved, h) || registrableDomain(saved) == site
+        }
     }
 }
 

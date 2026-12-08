@@ -147,8 +147,10 @@ fun SettingsScreen(store: PassStore) {
                         runCatching { context.startActivity(intent) }
                     }
                     Text(if (android.os.Build.VERSION.SDK_INT >= 34)
-                             "Turn on VaultSpec Pass for passkeys and passwords in other apps and browsers, and as the autofill service to fill one-time codes."
-                         else "Make VaultSpec Pass the autofill service to fill logins and one-time codes in other apps.",
+                             "Turn on VaultSpec Pass for passkeys and passwords in other apps and browsers, and as the autofill service to fill one-time codes." +
+                             " In Chrome, also choose Settings ▸ Autofill services ▸ Autofill using another service."
+                         else "Make VaultSpec Pass the autofill service to fill logins and one-time codes in other apps." +
+                         " In Chrome, also choose Settings ▸ Autofill services ▸ Autofill using another service.",
                          style = MaterialTheme.typography.bodySmall, color = colors.muted, modifier = Modifier.padding(Space.lg))
                 }
                 RowGroup(title = "Encryption") {
