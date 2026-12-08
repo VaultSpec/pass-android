@@ -131,9 +131,21 @@ fun SettingsScreen(store: PassStore) {
                     Action("Lock Now", Icons.Outlined.Lock) { store.lock() }
                 }
                 RowGroup(title = "AutoFill") {
-                    val autofill = remember { context.getSystemService(android.view.autofill.AutofillManager::class.java) }
+                    // Whether Pass is the autofill service and a passkey provider, checked again on coming back from system settings
+                    var autofillOn by remember { mutableStateOf(false) }
+                    var providerOn by remember { mutableStateOf(false) }
+                    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+                        autofillOn = runCatching {
+                            context.getSystemService(android.view.autofill.AutofillManager::class.java)?.hasEnabledAutofillServices() == true
+                        }.getOrDefault(false)
+                        if (android.os.Build.VERSION.SDK_INT >= 34) providerOn = runCatching {
+                            context.getSystemService(android.credentials.CredentialManager::class.java)?.isEnabledCredentialProviderService(
+                                android.content.ComponentName(context, com.vaultspec.pass.credentials.PassCredentialService::class.java)) == true
+                        }.getOrDefault(false)
+                        onPauseOrDispose { }
+                    }
                     if (android.os.Build.VERSION.SDK_INT >= 34) {
-                        Action("Passkeys & Passwords", Icons.Outlined.Key, detail = "Other apps") {
+                        Action("Passkeys & Passwords", Icons.Outlined.Key, detail = if (providerOn) "On" else "Off") {
                             val intent = android.content.Intent("android.settings.CREDENTIAL_PROVIDER")
                                 .setData(android.net.Uri.parse("package:${context.packageName}"))
                             runCatching { context.startActivity(intent) }
@@ -141,7 +153,7 @@ fun SettingsScreen(store: PassStore) {
                         RowDivider()
                     }
                     Action("Fill Codes & Logins", Icons.Outlined.Timer,
-                           detail = if (autofill?.hasEnabledAutofillServices() == true) "On" else "Off") {
+                           detail = if (autofillOn) "On" else "Off") {
                         val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
                             .setData(android.net.Uri.parse("package:${context.packageName}"))
                         runCatching { context.startActivity(intent) }
