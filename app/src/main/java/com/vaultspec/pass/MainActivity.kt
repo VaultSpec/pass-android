@@ -41,7 +41,10 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // No screenshots, screen recording or recents thumbnail of the vault (debug builds can opt out for testing)
-        if (!(BuildConfig.DEBUG && intent.getBooleanExtra("debug_allow_screenshots", false))) {
+        // Debug builds only: `--ez demo true` opens a made-up vault for screen recordings
+        val demo = BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)
+        if (demo && !store.isDemo) runCatching { assets.open("demo.json").bufferedReader().use { it.readText() } }.onSuccess(store::loadDemo)
+        if (!(BuildConfig.DEBUG && (demo || intent.getBooleanExtra("debug_allow_screenshots", false)))) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
 

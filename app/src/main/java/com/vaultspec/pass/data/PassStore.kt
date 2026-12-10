@@ -94,6 +94,9 @@ class PassStore(context: Context) {
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
     /** An otpauth:// link opened from another app, waiting for the vault to be unlocked. */
     val pendingCodeSetup = MutableStateFlow<String?>(null)
+    /** Debug builds only: a made-up vault from the debug assets; nothing syncs and it never locks. */
+    var isDemo = false
+        private set
 
     var email: String = account?.email ?: ""
         private set
@@ -299,7 +302,7 @@ class PassStore(context: Context) {
     fun disableBiometrics() = local.disableBiometrics()
 
     fun lock() {
-        if (_phase.value != Phase.Unlocked) return
+        if (_phase.value != Phase.Unlocked || isDemo) return
         accountKey = null
         privateKeys = null
         _vaults.value = emptyList()
@@ -354,7 +357,7 @@ class PassStore(context: Context) {
     }
 
     suspend fun sync() {
-        if (_phase.value != Phase.Unlocked) return
+        if (_phase.value != Phase.Unlocked || isDemo) return
         syncLock.withLock {
             _syncing.value = true
             try {
@@ -393,6 +396,24 @@ class PassStore(context: Context) {
                 ?: return@mapNotNull null
             Item(remote.id, remote.vault_id, remote.version, ItemPayload(payload))
         }.sortedBy { it.payload.displayTitle.lowercase() }
+    }
+
+    /** Opens a made-up vault (debug assets/demo.json) without an account or a server, for screen recordings. */
+    fun loadDemo(json: String) {
+        val demo = kotlinx.serialization.json.Json.parseToJsonElement(json) as JsonObject
+        fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull ?: ""
+        isDemo = true
+        email = demo.str("email")
+        _vaults.value = (demo["vaults"] as kotlinx.serialization.json.JsonArray).map { v ->
+            v as JsonObject
+            VaultInfo(v.str("id"), v.str("name"), v.str("role"), ByteArray(32), v.str("icon"))
+        }
+        _items.value = (demo["items"] as kotlinx.serialization.json.JsonArray).mapIndexed { i, e ->
+            e as JsonObject
+            Item("demo-$i", e.str("vault"), 1, ItemPayload(e["payload"] as JsonObject))
+        }.sortedBy { it.payload.displayTitle.lowercase() }
+        selectVault(null)
+        _phase.value = Phase.Unlocked
     }
 
     // ─── Editing ─────────────────────────────────────────────────────────────
