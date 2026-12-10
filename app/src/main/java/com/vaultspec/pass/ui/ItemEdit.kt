@@ -71,6 +71,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.style.TextOverflow
+import com.vaultspec.pass.data.ServiceDirectory
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -142,6 +151,18 @@ private fun cardPlaceholder(type: ItemType, key: String, values: Map<String, Str
         CardNetwork.detect(values["number"].orEmpty())?.let { "${it.label} (from the number)" } ?: "Choose or type"
     CardChoices.applies(key, type) && key == "bank_name" -> "Choose or type a bank"
     else -> null
+}
+
+/** A known service offered while naming a login: its icon, name and website. */
+@Composable
+private fun ServiceSuggestionRow(service: ServiceDirectory.Service, onPick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onPick).padding(horizontal = Space.lg, vertical = Space.md),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        ServiceIcon(listOf(service.domain, service.name), 36.dp) { Monogram(service.name, 36.dp) }
+        Text(service.name, style = MaterialTheme.typography.titleMedium, color = Palette.text, maxLines = 1,
+             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(service.domain, style = MaterialTheme.typography.bodySmall, color = Color(0xFF22B566), maxLines = 1)
+    }
 }
 
 private fun customPlaceholder(kind: FieldKind) = when (kind) {
@@ -217,6 +238,34 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
     val newSectionIds = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
     val titleFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    // Known sites offered while naming a login, like the Apple apps: picking one fills the name and website
+    var titleFocused by remember { mutableStateOf(false) }
+    var pickedService by remember { mutableStateOf<String?>(null) }
+    var directoryLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(type) {
+        if (type == ItemType.LOGIN) { withContext(Dispatchers.IO) { ServiceDirectory.load(context) }; directoryLoaded = true }
+    }
+    val suggestions = remember(title, directoryLoaded, pickedService, urls.toList()) {
+        if (type != ItemType.LOGIN || !directoryLoaded || pickedService == title) emptyList()
+        else ServiceDirectory.search(title).let { found ->
+            // Nothing to suggest when the name already is the top match and its website is filled in
+            val top = found.firstOrNull()
+            if (top != null && top.name == title && urls.any { top.domain in it }) emptyList() else found
+        }
+    }
+    val showNoMatchHint = type == ItemType.LOGIN && pickedService == null && directoryLoaded && suggestions.isEmpty() &&
+        title.trim().length >= 3 && urls.all { it.isBlank() }
+    fun pick(service: ServiceDirectory.Service) {
+        pickedService = service.name
+        title = service.name
+        focusManager.clearFocus()
+        val filled = urls.map { it.trim() }
+        if (filled.none { it.contains(service.domain, ignoreCase = true) }) {
+            val empty = filled.indexOfFirst { it.isEmpty() }
+            if (empty >= 0) urls[empty] = service.website else urls.add(0, service.website)
+        }
+    }
     val scroll = rememberScrollState()
     val colors = Palette
     BackHandler { onDone(null) }
@@ -366,9 +415,25 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                     Box(Modifier.fillMaxWidth()) {
                         if (title.isEmpty()) Text(if (type == ItemType.LOGIN) "Title (e.g. GitHub)" else "Title",
                                                   style = MaterialTheme.typography.displaySmall, color = colors.faint)
-                        BasicTextField(title, { title = it }, singleLine = true, cursorBrush = SolidColor(Accent),
+                        BasicTextField(title, { title = it; if (it != pickedService) pickedService = null }, singleLine = true,
+                                       cursorBrush = SolidColor(Accent),
                                        textStyle = MaterialTheme.typography.displaySmall.copy(color = colors.text),
-                                       modifier = Modifier.fillMaxWidth().focusRequester(titleFocus))
+                                       keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                       keyboardActions = KeyboardActions(onDone = {
+                                           suggestions.firstOrNull()?.let(::pick) ?: focusManager.clearFocus()
+                                       }),
+                                       modifier = Modifier.fillMaxWidth().focusRequester(titleFocus).onFocusChanged { titleFocused = it.isFocused })
+                    }
+                    if (type == ItemType.LOGIN && titleFocused && suggestions.isNotEmpty()) {
+                        RowGroup {
+                            suggestions.forEachIndexed { i, service ->
+                                if (i > 0) RowDivider()
+                                ServiceSuggestionRow(service) { pick(service) }
+                            }
+                        }
+                    } else if (showNoMatchHint) {
+                        Text("Not a known site. Add its address under Websites.", style = MaterialTheme.typography.bodyMedium,
+                             color = colors.muted)
                     }
                 }
 
