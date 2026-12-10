@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.PersonRemove
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Key
@@ -75,6 +77,7 @@ fun SettingsScreen(store: PassStore) {
     var biometrics by remember { mutableStateOf(store.biometricsEnabled) }
     var autoLock by remember { mutableIntStateOf(store.autoLockSeconds) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
     val scroll = rememberScrollState()
     val colors = Palette
 
@@ -184,6 +187,11 @@ fun SettingsScreen(store: PassStore) {
                     Action("Sign Out", Icons.AutoMirrored.Outlined.Logout) { confirmSignOut = true }
                     RowDivider()
                     Action("Delete Pass Data", Icons.Outlined.DeleteForever, MaterialTheme.colorScheme.error) { page = "delete" }
+                    RowDivider()
+                    // The whole VaultSpec account (and Authenticator backups), on the web with an emailed link
+                    Action("Delete Account", Icons.Outlined.PersonRemove, MaterialTheme.colorScheme.error) {
+                        uriHandler.openUri("https://api.vaultspec.in/v1/account/delete")
+                    }
                 }
                 Text("VaultSpec Pass ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = colors.faint,
                      textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
