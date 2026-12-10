@@ -1,5 +1,11 @@
 package com.vaultspec.pass.ui
 
+import com.vaultspec.pass.data.SiteIcons
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.Bitmap
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -253,7 +259,28 @@ fun ServiceIcon(queries: List<String>, size: Dp = 48.dp, fallback: @Composable (
     val icon by produceState(cached, keys) {
         value = cached ?: withContext(Dispatchers.IO) { keys.firstNotNullOfOrNull { BrandIconPack.find(context.applicationContext, it) } }
     }
-    icon?.let { BrandDisc(it, size) } ?: fallback()
+    // No bundled logo: the site's own icon, fetched from that site only
+    val host = keys.firstNotNullOfOrNull(SiteIcons::host)
+    val site by produceState(host?.let(SiteIcons::cached), host, icon == null) {
+        if (icon != null || host == null || value != null || SiteIcons.looked(host)) return@produceState
+        delay(150)   // skip rows that scroll straight past
+        value = SiteIcons.image(context, host)
+    }
+    when {
+        icon != null -> BrandDisc(icon!!, size)
+        site != null -> SiteDisc(site!!, size)
+        else -> fallback()
+    }
+}
+
+/** A website's own icon on the same disc as bundled logos. */
+@Composable
+private fun SiteDisc(image: Bitmap, size: Dp) {
+    val bitmap = remember(image) { image.asImageBitmap() }
+    Box(Modifier.size(size).clip(CircleShape).background(Palette.well).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
+        Image(bitmap, null, Modifier.size(size * 0.56f).clip(RoundedCornerShape(size * 0.12f)), contentScale = ContentScale.Fit,
+              filterQuality = FilterQuality.High)
+    }
 }
 
 @Composable
