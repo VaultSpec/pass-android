@@ -36,4 +36,4 @@ How Pass keeps your data private: [vaultspec.me/privacy](https://vaultspec.me/pr
 ## Licence
 
 [GPL-3.0](LICENSE). Brand icons come from [Simple Icons](https://simpleicons.org) (CC0); brand names and logos remain
-trademarks of their owners.
+trademarks of their owners. Item icons are [Phosphor](https://phosphoricons.com) (MIT); see [ICONS.md](ICONS.md).

@@ -40,42 +40,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Notes
-import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.DataObject
-import androidx.compose.material.icons.rounded.Api
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CardMembership
-import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreditCard
-import androidx.compose.material.icons.rounded.CurrencyBitcoin
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.CurrencyRupee
-import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.FlightTakeoff
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Phone
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -142,28 +118,28 @@ import kotlin.math.ln
 
 val ItemType.icon: ImageVector
     get() = when (this) {
-        ItemType.LOGIN -> Icons.Rounded.Key
-        ItemType.PASSWORD -> Icons.Rounded.Password
-        ItemType.NOTE -> Icons.AutoMirrored.Rounded.StickyNote2
-        ItemType.API_CREDENTIAL -> Icons.Rounded.Api
-        ItemType.CARD -> Icons.Rounded.CreditCard
-        ItemType.IDENTITY -> Icons.Rounded.Badge
-        ItemType.BANK_ACCOUNT -> Icons.Rounded.AccountBalance
-        ItemType.WIFI -> Icons.Rounded.Wifi
-        ItemType.SSH_KEY -> Icons.Rounded.Terminal
-        ItemType.DATABASE -> Icons.Rounded.Storage
-        ItemType.SERVER -> Icons.Rounded.Dns
-        ItemType.SOFTWARE_LICENSE -> Icons.Rounded.WorkspacePremium
-        ItemType.CRYPTO_WALLET -> Icons.Rounded.CurrencyBitcoin
-        ItemType.EMAIL_ACCOUNT -> Icons.Rounded.AlternateEmail
-        ItemType.PASSPORT -> Icons.Rounded.FlightTakeoff
-        ItemType.DRIVER_LICENSE -> Icons.Rounded.DirectionsCar
-        ItemType.AADHAAR -> Icons.Rounded.Fingerprint
-        ItemType.PAN -> Icons.Rounded.CurrencyRupee
-        ItemType.MEMBERSHIP -> Icons.Rounded.CardMembership
-        ItemType.ONE_TIME_CODE -> Icons.Rounded.Timer
-        ItemType.ENVIRONMENT -> Icons.Rounded.DataObject
-        ItemType.OTHER -> Icons.Rounded.Category
+        ItemType.LOGIN -> Ph.Key
+        ItemType.PASSWORD -> Ph.Password
+        ItemType.NOTE -> Ph.Note
+        ItemType.API_CREDENTIAL -> Ph.PlugsConnected
+        ItemType.CARD -> Ph.CreditCard
+        ItemType.IDENTITY -> Ph.IdentificationCard
+        ItemType.BANK_ACCOUNT -> Ph.Bank
+        ItemType.WIFI -> Ph.WifiHigh
+        ItemType.SSH_KEY -> Ph.TerminalWindow
+        ItemType.DATABASE -> Ph.Database
+        ItemType.SERVER -> Ph.HardDrives
+        ItemType.SOFTWARE_LICENSE -> Ph.Certificate
+        ItemType.CRYPTO_WALLET -> Ph.CurrencyBtc
+        ItemType.EMAIL_ACCOUNT -> Ph.At
+        ItemType.PASSPORT -> Ph.AirplaneTilt
+        ItemType.DRIVER_LICENSE -> Ph.Car
+        ItemType.AADHAAR -> Ph.IdentificationBadge
+        ItemType.PAN -> Ph.CurrencyInr
+        ItemType.MEMBERSHIP -> Ph.Ticket
+        ItemType.ONE_TIME_CODE -> Ph.Timer
+        ItemType.ENVIRONMENT -> Ph.BracketsCurly
+        ItemType.OTHER -> Ph.SquaresFour
     }
 
 /** Each type's glyph colour: the only colour in the UI, like brand logos on black discs. */
@@ -230,15 +206,16 @@ val newItemGroups: List<Pair<String, List<ItemType>>> = listOf(
 
 val FieldKind.icon: ImageVector
     get() = when (this) {
-        FieldKind.CONCEALED, FieldKind.CONCEALED_MULTILINE -> Icons.Rounded.Password
-        FieldKind.TOTP -> Icons.Rounded.Schedule
-        FieldKind.URL -> Icons.Rounded.Link
-        FieldKind.EMAIL -> Icons.Rounded.Email
-        FieldKind.PHONE -> Icons.Rounded.Phone
-        FieldKind.DATE -> Icons.Rounded.Event
-        FieldKind.MONTH_YEAR -> Icons.Rounded.CalendarMonth
-        FieldKind.MULTILINE -> Icons.AutoMirrored.Rounded.Notes
-        FieldKind.TEXT, FieldKind.NUMBER -> Icons.Rounded.TextFields
+        FieldKind.CONCEALED, FieldKind.CONCEALED_MULTILINE -> Ph.Key
+        FieldKind.TOTP -> Ph.ClockCountdown
+        FieldKind.URL -> Ph.Link
+        FieldKind.EMAIL -> Ph.EnvelopeSimple
+        FieldKind.PHONE -> Ph.Phone
+        FieldKind.DATE -> Ph.CalendarBlank
+        FieldKind.MONTH_YEAR -> Ph.CalendarDots
+        FieldKind.MULTILINE -> Ph.TextAlignLeft
+        FieldKind.TEXT -> Ph.TextAa
+        FieldKind.NUMBER -> Ph.Hash
     }
 
 val FieldKind.blurb: String
@@ -255,20 +232,13 @@ val FieldKind.blurb: String
         FieldKind.NUMBER, FieldKind.CONCEALED_MULTILINE -> ""
     }
 
-/** A dark disc holding the type's coloured icon. */
+/** A dark disc holding the type's coloured duotone icon. */
 @Composable
 fun TypeTile(type: ItemType, size: Dp = 48.dp) {
     val p = Palette
     Box(Modifier.size(size).clip(CircleShape).background(p.well).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
-        Icon(type.icon, null, tint = type.tint, modifier = Modifier.size(size * 0.46f))
+        Icon(type.icon, null, tint = type.tint, modifier = Modifier.size(size * 0.5f))
     }
-}
-
-/** Logins show their service's logo (found from the website, then the title), or a monogram; everything else its type's disc. */
-@Composable
-fun ItemIcon(payload: ItemPayload, size: Dp = 48.dp) {
-    if (payload.type == ItemType.LOGIN) ServiceIcon(payload.urls + payload.title, size) { Monogram(payload.displayTitle, size) }
-    else TypeTile(payload.type, size)
 }
 
 /**

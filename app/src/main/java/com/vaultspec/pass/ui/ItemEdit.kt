@@ -83,7 +83,11 @@ import com.vaultspec.pass.crypto.SshKeys
 import com.vaultspec.pass.data.Attachment
 import com.vaultspec.pass.data.CustomField
 import com.vaultspec.pass.data.EnvVariable
+import com.vaultspec.pass.data.CardNetwork
 import com.vaultspec.pass.data.FieldKind
+import com.vaultspec.pass.data.IndianBank
+import com.vaultspec.pass.data.VaultSpecDomain
+import com.vaultspec.pass.data.promotingLegacyCardType
 import com.vaultspec.pass.data.FieldSpec
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemPayload
@@ -132,6 +136,14 @@ private val placeholders = mapOf(
     "smtp_server" to "smtp.example.com", "email" to "name@example.com",
 )
 
+/** Card Type shows the network read from the number; Bank invites a pick. */
+private fun cardPlaceholder(type: ItemType, key: String, values: Map<String, String>): String? = when {
+    type == ItemType.CARD && key == "card_type" ->
+        CardNetwork.detect(values["number"].orEmpty())?.let { "${it.label} (from the number)" } ?: "Choose or type"
+    CardChoices.applies(key, type) && key == "bank_name" -> "Choose or type a bank"
+    else -> null
+}
+
 private fun customPlaceholder(kind: FieldKind) = when (kind) {
     FieldKind.TOTP -> "Setup key or otpauth:// link"
     FieldKind.DATE -> "YYYY-MM-DD"
@@ -153,7 +165,8 @@ private data class SectionDraft(val id: String, val name: String)
 @Composable
 fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: String? = null, prefill: Map<String, String> = emptyMap(),
                    onDone: (Item?) -> Unit) {
-    val base = item?.payload ?: ItemPayload.new(type)
+    // An imported "type: Visa" field becomes the Card Type when the card is edited
+    val base = item?.payload?.promotingLegacyCardType() ?: ItemPayload.new(type)
     val vaults by store.vaults.collectAsState()
     var title by remember { mutableStateOf(base.title) }
     val values = remember {
@@ -339,9 +352,17 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = Space.lg), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(top = Space.sm, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(Space.xl)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.lg)) {
-                    if (type == ItemType.LOGIN) ServiceIcon(urls.toList() + title, 72.dp) {
-                        if (title.isNotBlank()) Monogram(title, 72.dp) else TypeTile(type, 72.dp)
-                    } else TypeTile(type, 72.dp)
+                    when {
+                        type == ItemType.LOGIN && urls.any(VaultSpecDomain::matches) -> LogoCircle(72.dp)
+                        type == ItemType.LOGIN -> ServiceIcon(urls.toList() + title, 72.dp) {
+                            if (title.isNotBlank()) Monogram(title, 72.dp) else TypeTile(type, 72.dp)
+                        }
+                        type == ItemType.CARD -> CardIcon(CardNetwork.named(values["card_type"].orEmpty()) ?: CardNetwork.detect(values["number"].orEmpty()),
+                                                          IndianBank.named(values["bank_name"].orEmpty()) ?: IndianBank.mentioned(title), 72.dp)
+                        type == ItemType.BANK_ACCOUNT -> (IndianBank.named(values["bank_name"].orEmpty()) ?: IndianBank.mentioned(title))
+                            ?.let { BankLogo(it, 72.dp) } ?: TypeTile(type, 72.dp)
+                        else -> TypeTile(type, 72.dp)
+                    }
                     Box(Modifier.fillMaxWidth()) {
                         if (title.isEmpty()) Text(if (type == ItemType.LOGIN) "Title (e.g. GitHub)" else "Title",
                                                   style = MaterialTheme.typography.displaySmall, color = colors.faint)
@@ -367,7 +388,7 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                             if (i > 0) RowDivider()
                             val value = values[spec.key].orEmpty()
                             val onChange = { text: String -> if (type == ItemType.SSH_KEY && spec.key == "private_key") setPrivateKey(text) else values[spec.key] = text }
-                            FormRow(spec.label, value, onChange, placeholder = placeholders[spec.key].orEmpty(),
+                            FormRow(spec.label, value, onChange, placeholder = cardPlaceholder(type, spec.key, values) ?: placeholders[spec.key].orEmpty(),
                                     secret = spec.kind.secret, multiline = spec.kind == FieldKind.MULTILINE || spec.kind == FieldKind.CONCEALED_MULTILINE,
                                     monospace = spec.kind == FieldKind.TOTP || spec.kind == FieldKind.CONCEALED_MULTILINE || spec.key == "public_key",
                                     keyboard = keyboardFor(spec.kind, spec.key)) {
@@ -379,6 +400,7 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                                     values[spec.key] = GeneratorPrefs(context).username.generate()
                                 })
                                 if (spec.kind == FieldKind.DATE) RoundAction(Icons.Rounded.Event, "Pick a date", { pickDateFor = Target.BuiltIn(spec.key) })
+                                if (CardChoices.applies(spec.key, type)) CardChoiceMenu(spec.key, value) { values[spec.key] = it }
                                 if (spec.kind == FieldKind.TOTP) RoundAction(Icons.Rounded.QrCodeScanner, "Scan QR code", {
                                     scanFor = Target.BuiltIn(spec.key); scanSheet = true
                                 })

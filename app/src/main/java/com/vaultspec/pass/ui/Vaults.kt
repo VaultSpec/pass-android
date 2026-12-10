@@ -31,28 +31,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.rounded.AccountBalance
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VideoFile
-import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -90,20 +83,19 @@ import java.io.File
 
 /** Icons a vault can have, stored by name in its encrypted metadata ("icon"). */
 val vaultIcons: List<Pair<String, ImageVector>> = listOf(
-    "vault" to Icons.Rounded.Lock, "personal" to Icons.Rounded.Person, "home" to Icons.Rounded.Home,
-    "family" to Icons.Rounded.Groups, "work" to Icons.Rounded.Work, "finance" to Icons.Rounded.AccountBalance,
-    "travel" to Icons.Rounded.Flight, "shopping" to Icons.Rounded.ShoppingBag, "code" to Icons.Rounded.Code,
-    "shield" to Icons.Rounded.Shield, "star" to Icons.Rounded.Star, "folder" to Icons.Rounded.Folder,
+    "vault" to Ph.Lock, "personal" to Ph.User, "home" to Ph.House, "family" to Ph.UsersThree, "work" to Ph.Briefcase,
+    "finance" to Ph.Bank, "travel" to Ph.AirplaneTilt, "shopping" to Ph.ShoppingBag, "code" to Ph.Code, "shield" to Ph.Shield,
+    "star" to Ph.Star, "folder" to Ph.Folder,
 )
 
-fun vaultIcon(name: String): ImageVector = vaultIcons.firstOrNull { it.first == name }?.second ?: Icons.Rounded.Folder
+fun vaultIcon(name: String): ImageVector = vaultIcons.firstOrNull { it.first == name }?.second ?: Ph.Folder
 
 @Composable
 fun VaultBadge(vault: VaultInfo?, size: Dp = 44.dp, selected: Boolean = false) {
     val p = Palette
     Box(Modifier.size(size).clip(CircleShape).background(if (selected) p.accent else p.raised), contentAlignment = Alignment.Center) {
-        Icon(vault?.let { vaultIcon(it.icon) } ?: Icons.Rounded.Apps, null, tint = if (selected) p.onAccent else p.text,
-             modifier = Modifier.size(size * 0.45f))
+        Icon(vault?.let { vaultIcon(it.icon) } ?: Ph.SquaresFour, null, tint = if (selected) p.onAccent else p.text,
+             modifier = Modifier.size(size * 0.5f))
     }
 }
 

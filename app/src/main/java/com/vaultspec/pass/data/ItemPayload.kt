@@ -56,7 +56,8 @@ enum class ItemType(val wire: String, val label: String, val fields: List<FieldS
     CARD("card", "Credit Card", listOf(
         FieldSpec("cardholder", "Cardholder Name", FieldKind.TEXT), FieldSpec("number", "Card Number", FieldKind.CONCEALED),
         FieldSpec("expiry", "Expiry (MM/YY)", FieldKind.TEXT), FieldSpec("cvv", "Security Code", FieldKind.CONCEALED),
-        FieldSpec("pin", "PIN", FieldKind.CONCEALED),
+        FieldSpec("pin", "PIN", FieldKind.CONCEALED), FieldSpec("card_type", "Card Type", FieldKind.TEXT),
+        FieldSpec("bank_name", "Bank", FieldKind.TEXT),
     )),
     IDENTITY("identity", "Identity", listOf(
         FieldSpec("full_name", "Full Name", FieldKind.TEXT), FieldSpec("email", "Email", FieldKind.EMAIL),
@@ -237,7 +238,7 @@ data class ItemPayload(val fields: JsonObject) {
             ItemType.LOGIN -> username.ifBlank { urls.firstOrNull()?.let { host(it) } ?: "" }
             ItemType.PASSWORD -> if (password.isEmpty()) "" else "••••••••"
             ItemType.API_CREDENTIAL -> text("username").ifBlank { text("hostname").let { host(it) ?: it } }
-            ItemType.CARD -> listOfNotNull(cardBrand(text("number")), last4(text("number"))).joinToString(" ")
+            ItemType.CARD -> listOfNotNull(cardNetwork?.shortName, last4(text("number"))).joinToString(" ")
             ItemType.IDENTITY -> text("full_name").ifBlank { text("email") }
             ItemType.BANK_ACCOUNT -> listOf(text("bank_name"), last4(text("account_number")) ?: "").filter { it.isNotEmpty() }.joinToString(" ")
             ItemType.WIFI -> text("ssid")
@@ -306,19 +307,8 @@ data class ItemPayload(val fields: JsonObject) {
         /** "0x12ab…9f3c" for a long wallet address; short ones as they are. */
         fun shortAddress(address: String) = address.trim().let { if (it.length > 16) "${it.take(6)}…${it.takeLast(4)}" else it }
 
-        fun cardBrand(number: String): String? {
-            val d = number.filter(Char::isDigit)
-            if (d.isEmpty()) return null
-            return when {
-                d.startsWith("4") -> "Visa"
-                (d.take(2).toIntOrNull() ?: 0) in 51..55 || (d.take(4).toIntOrNull() ?: 0) in 2221..2720 -> "Mastercard"
-                d.startsWith("34") || d.startsWith("37") -> "Amex"
-                d.startsWith("60") || d.startsWith("65") || d.startsWith("81") || d.startsWith("82") || d.startsWith("508") -> "RuPay"
-                d.startsWith("35") -> "JCB"
-                d.startsWith("36") || d.startsWith("38") -> "Diners"
-                else -> null
-            }
-        }
+        /** The network's short name from a card number's prefix (see [CardNetwork.detect]). */
+        fun cardBrand(number: String): String? = CardNetwork.detect(number)?.shortName
 
         /** Groups a card number in fours for display. */
         fun groupCardNumber(number: String) = number.filter(Char::isDigit).chunked(4).joinToString(" ")

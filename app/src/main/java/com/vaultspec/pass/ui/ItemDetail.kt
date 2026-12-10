@@ -28,7 +28,6 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
@@ -57,7 +56,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.crypto.SshKeys
 import com.vaultspec.pass.data.Attachment
+import com.vaultspec.pass.data.CardNetwork
 import com.vaultspec.pass.data.FieldKind
+import com.vaultspec.pass.data.IndianBank
+import com.vaultspec.pass.data.promotingLegacyCardType
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
@@ -109,7 +111,8 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
     LaunchedEffect(toast) { if (toast != null) { delay(1600); toast = null } }
     if (!wide) BackHandler(onBack = onBack)
     val copy = { label: String, value: String -> copySensitive(context, scope, label, value); toast = "$label copied" }
-    val groups = detailGroups(p) { pkg -> com.vaultspec.pass.autofill.Form.appName(context, pkg) }
+    // An imported "type: Visa" field shows as the Card Type (it moves there when the card is next edited)
+    val groups = detailGroups(p.promotingLegacyCardType()) { pkg -> com.vaultspec.pass.autofill.Form.appName(context, pkg) }
     var confirmExport by remember { mutableStateOf(false) }
     val exportKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -164,7 +167,7 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                         Text(p.displayTitle, style = MaterialTheme.typography.displaySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             Tag(p.type.label, icon = p.type.icon, tint = p.type.tint)
-                            vault?.let { Tag(it.name, icon = Icons.Rounded.Folder) }
+                            vault?.let { Tag(it.name, icon = vaultIcon(it.icon)) }
                         }
                     }
                     groups.forEach { (title, lines) ->
@@ -284,6 +287,12 @@ private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Uni
 
     Row(Modifier.fillMaxWidth().clickable { copy(line.label, copyValue) }.padding(start = Space.lg, end = Space.sm, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        // The network's or bank's logo beside a Card Type or Bank it names
+        val network = if (line.id == "card_type") CardNetwork.named(line.value) else null
+        val bank = if (line.id == "bank_name") IndianBank.named(line.value) else null
+        if (network != null || bank != null) Box(Modifier.padding(end = Space.md)) {
+            network?.let { NetworkLogo(it, 34.dp) } ?: bank?.let { BankLogo(it, 34.dp) }
+        }
         Column(Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Text(line.label, style = MaterialTheme.typography.labelMedium, color = colors.muted)
             when {
