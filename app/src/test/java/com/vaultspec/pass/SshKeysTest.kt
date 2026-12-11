@@ -103,4 +103,30 @@ class SshKeysTest {
         }
         assertNull(SshKeys.fingerprint("not a key"))
     }
+
+    /** Throwaway keys as OpenSSL writes them (SEC1 and PKCS#8); the public keys are what `ssh-keygen -y` prints. */
+    @Test fun readsEcdsaKeysFromOpenSsl() {
+        val sec1P384 = """
+-----BEGIN EC PRIVATE KEY-----
+MIGkAgEBBDDBrJ55Obo9B3NJ8vociqKEQH2DEegKjDEBtr3LOSPRHVY8vmo7aimw
+rqsgiSxOHSegBwYFK4EEACKhZANiAATvOSpVWDjdt25X7iAzjJjD9I1SaRDq59rM
+xvefAnJmLiq0hQQAHoDcafkGKYFn/NeEnPc7BnifaYIc8ZPSW0DN5Aaxo11Y00r+
+xL3x/23c32bhmKfSJkITyVG4ueAAfj0=
+-----END EC PRIVATE KEY-----
+""".trimIndent()
+        val pkcs8P521 = """
+-----BEGIN PRIVATE KEY-----
+MIHtAgEAMBAGByqGSM49AgEGBSuBBAAjBIHVMIHSAgEBBEHqsTvGBQSemuE24+ik
+tRVlRU1zr8nbkyK4o2fJN2elFWz9dR5KVn5rCEV9xS6YTnf6LHPjO2EZ9bh0gdtE
+OgAQu6GBiQOBhgAEACzkQ5A2x/Y0jvY8+Qe4oaHrsozy0OoFfiMaATDpKDFPNdvu
+7ONj1c/IaIdTOvVKSSGgDn8k7GL3BNatMqj/vPceAH9DIwuy9mekUBfCW5KQ3IJj
+ndnYrv/zYH0iFmqtcSlyMbgCleV1tDqg6gSoApGutQn39SwtxAsoBFglZw0lAGap
+-----END PRIVATE KEY-----
+""".trimIndent()
+        for ((text, expected) in listOf(sec1P384 to "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBO85KlVYON23blfuIDOMmMP0jVJpEOrn2szG958CcmYuKrSFBAAegNxp+QYpgWf814Sc9zsGeJ9pghzxk9JbQM3kBrGjXVjTSv7EvfH/bdzfZuGYp9ImQhPJUbi54AB+PQ==", pkcs8P521 to "ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBAAs5EOQNsf2NI72PPkHuKGh67KM8tDqBX4jGgEw6SgxTzXb7uzjY9XPyGiHUzr1SkkhoA5/JOxi9wTWrTKo/7z3HgB/QyMLsvZnpFAXwluSkNyCY53Z2K7/82B9IhZqrXEpcjG4ApXldbQ6oOoEqAKRrrUJ9/UsLcQLKARYJWcNJQBmqQ==")) {
+            val parsed = SshKeys.parse(text)
+            assertFalse(parsed.encrypted)
+            assertEquals(expected, parsed.publicKey)
+        }
+    }
 }

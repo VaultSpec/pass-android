@@ -83,7 +83,7 @@ fun SshKeyStatusLine(status: SshKeyStatus?, modifier: Modifier = Modifier) {
     }
 }
 
-/** Picks a key type and comment, then makes the key off the main thread (RSA 4096 takes a moment). */
+/** Picks a key type and comment, then makes the key off the main thread (RSA takes a moment). */
 @Composable
 fun GenerateSshKeySheet(defaultComment: String, onDismiss: () -> Unit, onGenerated: (SshKeys.KeyPair) -> Unit) {
     var algorithm by remember { mutableStateOf(SshKeys.Algorithm.ED25519) }
@@ -93,10 +93,17 @@ fun GenerateSshKeySheet(defaultComment: String, onDismiss: () -> Unit, onGenerat
     val scope = rememberCoroutineScope()
     PassSheet({ if (!working) onDismiss() }, "Generate SSH Key", "Made on this device and stored only in your encrypted vault.") {
         Column(Modifier.padding(horizontal = Space.xl, vertical = Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
-            SegmentedControl(SshKeys.Algorithm.entries.map { it to it.label }, algorithm, { algorithm = it })
+            SegmentedControl(SshKeys.Algorithm.Family.entries.map { it to it.label }, algorithm.family, { algorithm = it.preferred })
+            if (algorithm.family.sizes.size > 1) {
+                SegmentedControl(algorithm.family.sizes.map { it to it.size }, algorithm, { algorithm = it })
+            }
             Text(when (algorithm) {
                 SshKeys.Algorithm.ED25519 -> "Recommended. Short, fast and supported by GitHub, GitLab and OpenSSH 6.5 or later."
-                SshKeys.Algorithm.ECDSA_P256 -> "For servers and security policies that require NIST curves (FIPS)."
+                SshKeys.Algorithm.ECDSA_P256 -> "For servers and security policies that require NIST curves (FIPS). P-256 is the most widely supported."
+                SshKeys.Algorithm.ECDSA_P384 -> "For policies that require a stronger NIST curve, such as CNSA. Supported by GitHub, GitLab and OpenSSH."
+                SshKeys.Algorithm.ECDSA_P521 -> "The strongest NIST curve. Some services, including AWS, don't accept it."
+                SshKeys.Algorithm.RSA_2048 -> "For old servers and devices only. Prefer 3072 or 4096 where you can."
+                SshKeys.Algorithm.RSA_3072 -> "OpenSSH's default RSA size. For servers that don't accept Ed25519."
                 SshKeys.Algorithm.RSA_4096 -> "For older servers and devices that don't accept Ed25519."
             }, style = MaterialTheme.typography.bodySmall, color = Palette.muted, modifier = Modifier.padding(horizontal = Space.sm))
             PassField(comment, { comment = it }, "Comment", imeAction = androidx.compose.ui.text.input.ImeAction.Done)

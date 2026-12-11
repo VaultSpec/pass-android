@@ -5,6 +5,8 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
 import org.bouncycastle.asn1.pkcs.RSAPrivateKey
+import org.bouncycastle.asn1.sec.SECObjectIdentifiers
+import org.bouncycastle.asn1.x9.X9ObjectIdentifiers
 import org.bouncycastle.crypto.ec.CustomNamedCurves
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import java.io.ByteArrayOutputStream
@@ -22,7 +24,30 @@ import java.util.Base64
  * Writes OpenSSH files exactly as `ssh-keygen` does, and reads OpenSSH, PKCS#1 and PKCS#8 keys.
  */
 object SshKeys {
-    enum class Algorithm(val label: String) { ED25519("Ed25519"), ECDSA_P256("ECDSA P-256"), RSA_4096("RSA 4096") }
+    enum class Algorithm(val label: String, val family: Family, val size: String) {
+        ED25519("Ed25519", Family.ED25519, ""),
+        ECDSA_P256("ECDSA P-256", Family.ECDSA, "P-256"),
+        ECDSA_P384("ECDSA P-384", Family.ECDSA, "P-384"),
+        ECDSA_P521("ECDSA P-521", Family.ECDSA, "P-521"),
+        RSA_2048("RSA 2048", Family.RSA, "2048"),
+        RSA_3072("RSA 3072", Family.RSA, "3072"),
+        RSA_4096("RSA 4096", Family.RSA, "4096");
+
+        /** The kinds a key picker offers first; each has one or more sizes. */
+        enum class Family(val label: String) {
+            ED25519("Ed25519"), ECDSA("ECDSA"), RSA("RSA");
+
+            val sizes get() = Algorithm.entries.filter { it.family == this }
+            /** The size picked when switching to this kind. */
+            val preferred get() = when (this) { ED25519 -> Algorithm.ED25519; ECDSA -> ECDSA_P256; RSA -> RSA_4096 }
+        }
+    }
+
+    /** SSH curve names and their standard names; OpenSSH supports these three. */
+    private val CURVES = mapOf("nistp256" to "secp256r1", "nistp384" to "secp384r1", "nistp521" to "secp521r1")
+    private val CURVE_OIDS = mapOf(
+        SECObjectIdentifiers.secp256r1 to "nistp256", SECObjectIdentifiers.secp384r1 to "nistp384", SECObjectIdentifiers.secp521r1 to "nistp521",
+    )
 
     /** A key pair ready to store: OpenSSH private key text and its authorized_keys line. */
     data class KeyPair(val privateKey: String, val publicKey: String, val fingerprint: String, val keyType: String)
@@ -39,17 +64,19 @@ object SshKeys {
 
     // ── Generating ────────────────────────────────────────────────────────────
 
-    /** A new random key. RSA 4096 takes a second or two, so call this off the main thread. */
+    /** A new random key. RSA takes a second or two, so call this off the main thread. */
     fun generate(algorithm: Algorithm, comment: String): KeyPair {
         val checkint = ByteBuffer.wrap(VSP.randomBytes(4)).int
         return when (algorithm) {
             Algorithm.ED25519 -> ed25519(VSP.randomBytes(32), comment, checkint)
-            Algorithm.ECDSA_P256 -> {
-                val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair().private as ECPrivateKey
-                ecdsaP256(key.s, comment, checkint)
+            Algorithm.ECDSA_P256, Algorithm.ECDSA_P384, Algorithm.ECDSA_P521 -> {
+                val curve = "nistp" + algorithm.size.removePrefix("P-")
+                val key = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec(CURVES.getValue(curve))) }
+                    .generateKeyPair().private as ECPrivateKey
+                ecdsa(curve, key.s, comment, checkint)
             }
-            Algorithm.RSA_4096 -> {
-                val key = KeyPairGenerator.getInstance("RSA").apply { initialize(4096) }.generateKeyPair().private as RSAPrivateCrtKey
+            Algorithm.RSA_2048, Algorithm.RSA_3072, Algorithm.RSA_4096 -> {
+                val key = KeyPairGenerator.getInstance("RSA").apply { initialize(algorithm.size.toInt()) }.generateKeyPair().private as RSAPrivateCrtKey
                 rsa(key.modulus, key.publicExponent, key.privateExponent, key.primeP, key.primeQ, key.crtCoefficient, comment, checkint)
             }
         }
@@ -63,10 +90,17 @@ object SshKeys {
     }
 
     /** A P-256 key from its private scalar, as `ssh-keygen -t ecdsa` writes it. */
-    fun ecdsaP256(scalar: BigInteger, comment: String, checkint: Int): KeyPair {
-        val point = CustomNamedCurves.getByName("secp256r1").g.multiply(scalar).normalize().getEncoded(false)
-        val blob = string("ecdsa-sha2-nistp256") + string("nistp256") + string(point)
+    fun ecdsaP256(scalar: BigInteger, comment: String, checkint: Int): KeyPair = ecdsa("nistp256", scalar, comment, checkint)
+
+    /** An ECDSA key ("nistp256", "nistp384" or "nistp521") from its private scalar, as `ssh-keygen -t ecdsa -b …` writes it. */
+    fun ecdsa(curve: String, scalar: BigInteger, comment: String, checkint: Int): KeyPair {
+        val blob = ecdsaBlob(curve, scalar)
         return pair(blob, blob + mpint(scalar), comment, checkint)
+    }
+
+    private fun ecdsaBlob(curve: String, scalar: BigInteger): ByteArray {
+        val point = CustomNamedCurves.getByName(CURVES.getValue(curve)).g.multiply(scalar).normalize().getEncoded(false)
+        return string("ecdsa-sha2-$curve") + string(curve) + string(point)
     }
 
     /** [iqmp] is q⁻¹ mod p (Java's CRT coefficient). */
@@ -117,14 +151,18 @@ object SshKeys {
     fun parse(text: String): Parsed {
         val trimmed = normalize(text).trim()
         if (BEGIN in trimmed) return parseOpenSsh(pemBody(trimmed, "OPENSSH PRIVATE KEY").first)
-        for (label in listOf("RSA PRIVATE KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY")) {
+        for (label in listOf("RSA PRIVATE KEY", "EC PRIVATE KEY", "PRIVATE KEY", "ENCRYPTED PRIVATE KEY")) {
             if ("-----BEGIN $label-----" !in trimmed) continue
             val (der, headers) = pemBody(trimmed, label)
             if (label == "ENCRYPTED PRIVATE KEY" || headers.any { it.startsWith("Proc-Type:") && "ENCRYPTED" in it }) {
                 return Parsed(if (label == "RSA PRIVATE KEY") "ssh-rsa" else null, null, true, null)
             }
             val blob = try {
-                if (label == "RSA PRIVATE KEY") rsaBlob(RSAPrivateKey.getInstance(der)) else pkcs8Blob(PrivateKeyInfo.getInstance(der))
+                when (label) {
+                    "RSA PRIVATE KEY" -> rsaBlob(RSAPrivateKey.getInstance(der))
+                    "EC PRIVATE KEY" -> ecBlob(org.bouncycastle.asn1.sec.ECPrivateKey.getInstance(der), null)
+                    else -> pkcs8Blob(PrivateKeyInfo.getInstance(der))
+                }
             } catch (e: InvalidKey) {
                 throw e
             } catch (_: Exception) {
@@ -215,7 +253,23 @@ object SshKeys {
             val seed = ASN1OctetString.getInstance(info.parsePrivateKey()).octets
             string("ssh-ed25519") + string(Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().encoded)
         }
-        else -> throw InvalidKey("Only RSA and Ed25519 keys can be read from this format.")
+        X9ObjectIdentifiers.id_ecPublicKey -> {
+            val curve = (info.privateKeyAlgorithm.parameters as? ASN1ObjectIdentifier)?.let(CURVE_OIDS::get) ?: throw unsupported()
+            ecBlob(org.bouncycastle.asn1.sec.ECPrivateKey.getInstance(info.parsePrivateKey()), curve)
+        }
+        else -> throw unsupported()
+    }
+
+    private fun unsupported() = InvalidKey("Only RSA, ECDSA (P-256, P-384, P-521) and Ed25519 keys can be read from this format.")
+
+    /** SEC1 ECPrivateKey; [known] is the curve PKCS#8 names when the key itself leaves it out. */
+    private fun ecBlob(key: org.bouncycastle.asn1.sec.ECPrivateKey, known: String?): ByteArray {
+        val curve = when (val named = key.parametersObject) {
+            null -> known ?: throw InvalidKey("This key is damaged or incomplete.")
+            is ASN1ObjectIdentifier -> CURVE_OIDS[named] ?: throw unsupported()
+            else -> throw unsupported()
+        }
+        return ecdsaBlob(curve, key.key)
     }
 
     private fun pemBody(text: String, label: String): Pair<ByteArray, List<String>> {
