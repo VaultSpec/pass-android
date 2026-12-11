@@ -76,7 +76,7 @@ private val DarkColors = PassColors(
 private val LightColors = PassColors(
     background = Color(0xFFF2F2F4), surface = Color.White, raised = Color(0xFFEBEBEE), pressed = Color(0xFFE2E2E6),
     well = Color(0xFFF2F2F4), outline = Color(0xFFE4E4E8), strong = Color(0xFFD4D4DA), highlight = Color.White,
-    text = Color(0xFF18181B), muted = Color(0xFF6E6E76), faint = Color(0xFFA1A1AA),
+    text = Color(0xFF131A2E), muted = Color(0xFF5B6478), faint = Color(0xFF9AA1B2),
     accent = Color(0xFFD83A16), onAccent = Color.White, accentText = Color(0xFFC4341A), dark = false,
 )
 
