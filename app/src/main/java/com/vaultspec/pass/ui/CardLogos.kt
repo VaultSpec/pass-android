@@ -120,7 +120,7 @@ fun CardIcon(network: CardNetwork?, bank: IndianBank?, size: Dp = 48.dp) {
         bank != null -> Box(Modifier.size(size)) {
             BankLogo(bank, size)
             if (network != null) {
-                Box(Modifier.align(Alignment.BottomEnd).offset(x = size * 0.1f, y = size * 0.04f)) { NetworkChip(network, size * 0.36f) }
+                Box(Modifier.align(Alignment.BottomEnd).offset(x = size * 0.08f, y = size * 0.04f)) { NetworkChip(network, size * 0.36f) }
             }
         }
         network != null -> NetworkLogo(network, size)
@@ -137,7 +137,7 @@ fun NetworkLogo(network: CardNetwork, size: Dp = 48.dp) {
             .semantics { contentDescription = network.label },
         contentAlignment = Alignment.Center) {
         val slug = network.brandSlug
-        if (slug != null) BrandMark(slug, network.color, size * 0.64f, size * 0.5f)
+        if (slug != null) BrandMark(slug, network.color, size * 0.54f, size * 0.42f)
         else NetworkWordmark(network, size * 0.26f)
     }
 }
@@ -146,11 +146,11 @@ fun NetworkLogo(network: CardNetwork, size: Dp = 48.dp) {
 @Composable
 fun NetworkChip(network: CardNetwork, height: Dp) {
     val shape = RoundedCornerShape(height * 0.22f)
-    Box(Modifier.size(height * 1.5f, height).shadow(1.5.dp, shape).clip(shape).background(Color.White)
+    Box(Modifier.size(height * 1.6f, height).shadow(1.5.dp, shape).clip(shape).background(Color.White)
             .border(0.5.dp, Color.Black.copy(alpha = 0.12f), shape),
         contentAlignment = Alignment.Center) {
         val slug = network.brandSlug
-        if (slug != null) BrandMark(slug, network.color, height * 1.2f, height * 0.66f)
+        if (slug != null) BrandMark(slug, network.color, height * 1.12f, height * 0.5f)
         else NetworkWordmark(network, height * 0.4f, padding = height * 0.08f)
     }
 }
@@ -213,7 +213,7 @@ private object BrandMarks {
         cache.getOrPut(slug) {
             runCatching {
                 val data = context.assets.open("brand_icons/p/$slug").bufferedReader().use { it.readText() }
-                PathParser().parsePathString(data).toPath()
+                PathParser().parsePathString(spacedArcFlags(data)).toPath()
             }.getOrNull()
         }
     }

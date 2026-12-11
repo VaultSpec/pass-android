@@ -119,6 +119,9 @@ import kotlinx.coroutines.launch
 import java.security.SecureRandom
 import kotlin.math.abs
 import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import androidx.compose.ui.graphics.lerp
 
 // ─── Item visuals ────────────────────────────────────────────────────────────
 
@@ -291,6 +294,8 @@ private fun BrandDisc(icon: BrandIcon, size: Dp) {
     val glyph = when {
         p.dark && lum < 0.08f -> p.text
         !p.dark && lum > 0.8f -> p.text
+        // Dark brand colours (Atlassian, Codecademy, PayPal…) fade into the dark disc: lift them, keeping the hue.
+        p.dark -> readableOn(icon.color, p.well)
         else -> icon.color
     }
     Box(Modifier.size(size).clip(CircleShape).background(p.well).border(edgeLight(), CircleShape).semantics { contentDescription = icon.slug },
@@ -831,4 +836,20 @@ fun copySensitive(context: Context, scope: CoroutineScope, label: String, text: 
             if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip() else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
         }
     }
+}
+
+private fun contrast(a: Color, b: Color): Float {
+    val la = a.luminance(); val lb = b.luminance()
+    return (max(la, lb) + 0.05f) / (min(la, lb) + 0.05f)
+}
+
+/** [color] lifted toward white, keeping its hue, until it reaches [ratio] against [background]. */
+private fun readableOn(color: Color, background: Color, ratio: Float = 3.5f): Color {
+    if (contrast(color, background) >= ratio) return color
+    var mixed = color
+    for (step in 1..10) {
+        mixed = lerp(color, Color.White, step / 10f)
+        if (contrast(mixed, background) >= ratio) break
+    }
+    return mixed
 }

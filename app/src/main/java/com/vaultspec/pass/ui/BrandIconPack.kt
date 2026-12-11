@@ -44,7 +44,7 @@ object BrandIconPack {
         if (slug.isEmpty()) return null
         val path = paths.get(slug) ?: runCatching {
             val data = context.assets.open("$DIR/p/$slug").bufferedReader().use { it.readText() }
-            PathParser().parsePathString(data).toPath()
+            PathParser().parsePathString(spacedArcFlags(data)).toPath()
         }.getOrNull()?.also { paths.put(slug, it) } ?: return null
         return BrandIcon(slug, Color(idx.colors.getValue(slug)), path)
     }
@@ -102,4 +102,39 @@ object BrandIconPack {
     private val NON_ALNUM = Regex("[^a-z0-9]+")
     private val DOMAIN = Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+")
     private val GENERIC_LABELS = setOf("www", "my", "app", "accounts", "account", "login", "auth", "id", "co", "com", "https", "http")
+}
+
+/**
+ * Compose's PathParser reads packed arc flags ("a.68.68 0 00-1.16.13", as Simple Icons writes them) as one number and
+ * loses the rest of the shape. Rewrites the path with every number and flag spaced out; other commands are unchanged.
+ */
+internal fun spacedArcFlags(d: String): String {
+    val out = StringBuilder(d.length + 64)
+    var i = 0
+    var command = 'M'
+    var arg = 0
+    while (i < d.length) {
+        val c = d[i]
+        when {
+            c.isWhitespace() || c == ',' -> i++
+            c.isLetter() && c != 'e' && c != 'E' -> { command = c; arg = 0; out.append(c); i++ }
+            (command == 'a' || command == 'A') && (arg % 7 == 3 || arg % 7 == 4) -> {
+                out.append(' ').append(c); i++; arg++
+            }
+            else -> {
+                val start = i
+                if (d[i] == '+' || d[i] == '-') i++
+                while (i < d.length && d[i].isDigit()) i++
+                if (i < d.length && d[i] == '.') { i++; while (i < d.length && d[i].isDigit()) i++ }
+                if (i < d.length && (d[i] == 'e' || d[i] == 'E')) {
+                    i++
+                    if (i < d.length && (d[i] == '+' || d[i] == '-')) i++
+                    while (i < d.length && d[i].isDigit()) i++
+                }
+                if (i == start) { i++; continue }
+                out.append(' ').append(d, start, i); arg++
+            }
+        }
+    }
+    return out.toString()
 }
