@@ -1,6 +1,7 @@
 package com.vaultspec.pass.data
 
 import com.vaultspec.pass.crypto.VSP
+import com.vaultspec.pass.crypto.VSPOrg
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.net.URI
@@ -48,13 +49,21 @@ data class RemoteVault(
     val wrapped_key: VSP.WrappedKey? = null,
     val revision: Long,
     val deleted: Boolean,
+    /** The vault key's version (protocol §8.1); missing (older servers and caches) means 1. */
+    val key_epoch: Int? = null,
+    /** Who gave you access, and their signature over the grant (§8.3). */
+    val added_by: String? = null,
+    val grant_signature: VSP.Signature? = null,
+    /** Admins only: invited people who now have Pass and are waiting for the vault key. */
+    val invites_ready: Int? = null,
 )
 
 @Serializable
 data class RemoteItem(
     val id: String,
     val vault_id: String,
-    val data: VSP.Envelope? = null,
+    /** Version 1 (sealed with the vault key) or version 2 (its own key; protocol §8.2). */
+    val data: VSPOrg.SealedItem? = null,
     val version: Int,
     val revision: Long,
     val deleted: Boolean,
@@ -70,17 +79,51 @@ data class AttachmentDownload(val id: String, val download_url: String, val size
 data class StorageUsage(val used: Long, val limit: Long, val max_file_size: Long)
 
 @Serializable
+data class UserKeys(
+    val user_id: String,
+    val email: String,
+    val public_keys: VSP.PublicKeys.Serialized,
+    val public_keys_signature: VSP.Signature,
+    /** Goes up each time they replace their keys. */
+    val key_version: Int = 1,
+)
+
+@Serializable
+data class RemoteMember(val user_id: String, val email: String, val role: String, val added_by: String, val grant_signature: VSP.Signature? = null)
+
+@Serializable
+data class RemoteInvite(
+    val id: String, val email: String, val role: String, val invited_by: String, val expires_at: String,
+    /** Set once they've set up Pass. */
+    val user_id: String? = null,
+)
+
+@Serializable
+data class Members(val members: List<RemoteMember>, val invites: List<RemoteInvite> = emptyList())
+
+@Serializable
 data class SyncResult(val revision: Long, val full: Boolean, val vaults: List<RemoteVault>, val items: List<RemoteItem>)
 
 // ─── Decrypted model ─────────────────────────────────────────────────────────
 
 data class Item(val id: String, val vaultId: String, val version: Int, val payload: ItemPayload)
 
-data class VaultInfo(val id: String, val name: String, val role: String, val key: ByteArray, val icon: String = "") {
+data class VaultInfo(
+    val id: String, val name: String, val role: String, val key: ByteArray, val icon: String = "",
+    /** The vault key's version (protocol §8.1). */
+    val epoch: Int = 1,
+    /** Who gave you access; null for your own vaults. */
+    val addedBy: String? = null,
+    /** Invited people who now have Pass and are waiting for you to share the key (admins only). */
+    val invitesReady: Int = 0,
+) {
     val canEdit get() = role in setOf("editor", "admin", "owner")
     val canRename get() = role in setOf("admin", "owner")
+    /** Admins and the owner add, change and remove members. */
+    val canShare get() = canRename
     val isOwner get() = role == "owner"
-    override fun equals(other: Any?) = other is VaultInfo && id == other.id && name == other.name && role == other.role && icon == other.icon
+    override fun equals(other: Any?) = other is VaultInfo && id == other.id && name == other.name && role == other.role &&
+        icon == other.icon && epoch == other.epoch && invitesReady == other.invitesReady
     override fun hashCode() = id.hashCode()
 }
 
