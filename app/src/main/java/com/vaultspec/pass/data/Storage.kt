@@ -21,20 +21,20 @@ import javax.crypto.spec.GCMParameterSpec
 class LocalStore(private val context: Context) {
     @Serializable
     data class Cache(val revision: Long = 0, val vaults: Map<String, RemoteVault> = emptyMap(), val items: Map<String, RemoteItem> = emptyMap(),
-                     val orgs: List<RemoteOrg> = emptyList()) {
+                     val orgs: List<RemoteOrg> = emptyList(), val personal_key_changes: Boolean = false) {
         fun apply(result: SyncResult): Cache {
-            var vaults = if (result.full) emptyMap() else vaults
-            var items = if (result.full) emptyMap() else items
+            val vaults = if (result.full) mutableMapOf() else vaults.toMutableMap()
+            val items = if (result.full) mutableMapOf() else items.toMutableMap()
             for (vault in result.vaults) {
                 if (vault.deleted) {
-                    vaults = vaults - vault.id
-                    items = items.filterValues { it.vault_id != vault.id }
+                    vaults -= vault.id
+                    items.values.removeAll { it.vault_id == vault.id }
                 } else {
-                    vaults = vaults + (vault.id to vault)
+                    vaults[vault.id] = vault
                 }
             }
-            for (item in result.items) items = if (item.deleted) items - item.id else items + (item.id to item)
-            return Cache(result.revision, vaults, items, result.orgs)
+            for (item in result.items) if (item.deleted) items -= item.id else items[item.id] = item
+            return Cache(result.revision, vaults, items, result.orgs, result.personal_key_changes)
         }
     }
 

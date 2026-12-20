@@ -55,9 +55,9 @@ class PassStore(context: Context) {
         val wrongPassword get() = UserException("Incorrect password.")
         val conflict get() = UserException("This item was changed on another device. Your copy has been updated; make your edit again.")
         val readOnly get() = UserException("You can view this vault but not change it.")
-        val keyChanged get() = UserException("This vault's key changed on another device. Update VaultSpec Pass, then try again.")
-        /** Answers that mean this device's copy of a vault is out of date: its key changed, or you lost access. */
-        private val lostAccess = setOf("key_changed", "forbidden", "not_found")
+        val keyChanged get() = UserException("This vault's key is being changed. Try again in a moment.")
+        /** Answers that mean you lost access to a vault. */
+        private val lostAccess = setOf("forbidden", "not_found")
 
         /** What to do about a forgotten unlock password. It never reaches VaultSpec, so it can't be reset by email. */
         fun forgotUnlockHelp(previous: Boolean): String = if (previous)
@@ -90,7 +90,13 @@ class PassStore(context: Context) {
     val orgInvites: StateFlow<List<OrgInvite>> = _orgInvites
     internal fun dropOrgInvite(id: String) { _orgInvites.value = _orgInvites.value.filter { it.id != id } }
     internal val prefs = context.getSharedPreferences("sharing", Context.MODE_PRIVATE)
-    internal fun grantSignature(vaultId: String) = cache.vaults[vaultId]?.grant_signature
+    internal fun remoteVault(id: String) = cache.vaults[id]
+    internal fun remoteItems(vaultId: String) = cache.items.values.filter { it.vault_id == vaultId }
+    /** Vault keys this device checked, why one couldn't be changed, and your teams' keys (VaultKeys.kt). */
+    internal var vaultPins: MutableMap<String, VaultPin>? = null
+    internal val keyProblems = mutableMapOf<String, String>()
+    internal val teamSeeds = mutableMapOf<String, ByteArray>()
+    internal var changingKeys = false
     private var pendingSignUp: VSP.NewAccount? = null
     /** Email and account password between the password step and the emailed code. */
     private var pendingCredentials: Pair<String, String>? = null
@@ -330,6 +336,9 @@ class PassStore(context: Context) {
         fetchedKeys.clear()
         orgPins = null
         orgProblems.clear()
+        vaultPins = null
+        keyProblems.clear()
+        teamSeeds.clear()
         _orgs.value = emptyList()
         _orgInvites.value = emptyList()
         _vaults.value = emptyList()
@@ -352,6 +361,9 @@ class PassStore(context: Context) {
         fetchedKeys.clear()
         orgPins = null
         orgProblems.clear()
+        vaultPins = null
+        keyProblems.clear()
+        teamSeeds.clear()
         _orgs.value = emptyList()
         _orgInvites.value = emptyList()
         _vaults.value = emptyList()
@@ -404,6 +416,7 @@ class PassStore(context: Context) {
                     if (_phase.value == Phase.Unlocked) _orgInvites.value = invites
                 } catch (e: ApiClient.ApiException) { /* kept as they were */ }
                 if (makePrivateVaults(cache.vaults.values.filter { it.kind == "private" }.mapNotNull { it.org_id }.toSet())) fetchChanges()
+                scope.launch { runCatching { changeStaleKeys() } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -421,26 +434,25 @@ class PassStore(context: Context) {
     }
 
     /** Decrypts the cache into vaults and items. Anything that doesn't open is skipped, not fatal. */
-    private fun rebuild() {
-        val keys = privateKeys ?: return
-        val userId = account?.user_id ?: return
+    internal fun rebuild() {
+        if (privateKeys == null) return
         val orgs = cache.orgs.filter { it.status != "removed" }.map { OrgInfo(it, orgProblems[it.id]) }.sortedBy { it.name.lowercase() }
         _orgs.value = orgs
         val opened = cache.vaults.values.mapNotNull { vault ->
-            val wrapped = vault.wrapped_key ?: return@mapNotNull null
-            val key = runCatching {
-                if (vault.org_id == null) VSP.unwrapVaultKey(wrapped, keys, vault.id, userId)
-                // Organisation vaults use the §8.1 wrap, never §6
-                else VSPOrg.unwrap(wrapped, keys.xwing, Orgs.vaultBinding(vault.id, vault.key_epoch ?: 1, userId, account?.key_version ?: 1))
-            }.getOrNull() ?: return@mapNotNull null
+            val key = openKey(vault, cache.orgs) ?: return@mapNotNull null
             val meta = vault.metadata?.let { m -> runCatching { VSP.decryptJson(key, m, VSP.AAD.vault(vault.id)) }.getOrNull() }
             fun text(k: String) = meta?.get(k)?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
-            val manager = vault.role == "owner" || vault.role == "admin"
-            VaultInfo(vault.id, text("name") ?: "Vault", vault.role, key, text("icon").orEmpty(), epoch = vault.key_epoch ?: 1,
-                addedBy = if (vault.role == "owner") null else vault.added_by,
+            val myTeams = orgs.firstOrNull { it.id == vault.org_id }?.remote?.teams.orEmpty()
+            val role = VaultKeys.highest(listOf(vault.role) + vault.teams.map { it.role })
+            val manager = role == "owner" || role == "admin"
+            VaultInfo(vault.id, text("name") ?: "Vault", role, key, text("icon").orEmpty(), epoch = vault.key_epoch ?: 1,
+                addedBy = if (vault.role == "owner") null else if (vault.wrapped_key == null) vault.teams.firstOrNull()?.added_by else vault.added_by,
                 invitesReady = if (manager) vault.invites_ready ?: 0 else 0, orgId = vault.org_id, isPrivateWork = vault.kind == "private",
                 canDelete = if (vault.org_id == null) vault.role == "owner" else manager && vault.kind != "private" &&
-                    orgs.any { it.id == vault.org_id && it.remote.role in Orgs.MANAGERS })
+                    orgs.any { it.id == vault.org_id && it.remote.role in Orgs.MANAGERS },
+                through = vault.teams.map { r -> myTeams.firstOrNull { it.id == r.team_id }?.name ?: "A team" },
+                isDirect = vault.wrapped_key != null, needsNewKey = vault.needs_new_key,
+                keyProblem = if (vault.needs_new_key) keyProblems[vault.id] else null)
             // Personal vaults first, yours before others'; then each organisation's, your private work vault first
         }.sortedWith(compareBy({ v -> if (v.orgId == null) -1 else orgs.indexOfFirst { it.id == v.orgId } },
                                { if (if (it.orgId == null) it.isOwner else it.isPrivateWork) 0 else 1 }, { it.name.lowercase() }))
@@ -507,7 +519,7 @@ class PassStore(context: Context) {
 
     suspend fun updateVault(vault: VaultInfo, name: String, icon: String) {
         if (name.isBlank()) throw UserException("Give the vault a name.")
-        api.updateVault(vault.id, vaultMetadata(vault.key, vault.id, name, icon))
+        withKey(vault.id) { api.updateVault(it.id, vaultMetadata(it.key, it.id, name, icon), it.epoch) }
         sync()
     }
 
@@ -521,28 +533,30 @@ class PassStore(context: Context) {
 
     /** Moves [item] to another vault, with its files. It gets a new id there. */
     suspend fun move(item: Item, toVaultId: String): Item {
-        val target = _vaults.value.firstOrNull { it.id == toVaultId && it.canEdit } ?: throw UserException("Choose a vault you can edit.")
+        if (_vaults.value.none { it.id == toVaultId && it.canEdit }) throw UserException("Choose a vault you can edit.")
         if (_vaults.value.firstOrNull { it.id == item.vaultId }?.canEdit != true) throw readOnly
         val newId = UUID.randomUUID().toString()
-        val envelope = sealItem(item.payload, target, newId)
         try {
-            val remote = api.moveItem(item.vaultId, item.id, item.version, toVaultId, newId, envelope, target.epoch)
+            val remote = sealAndSend(item.payload, toVaultId, newId) { target, data ->
+                api.moveItem(item.vaultId, item.id, item.version, toVaultId, newId, data, target.epoch)
+            }
             cache = cache.copy(items = cache.items - item.id + (newId to remote))
             local.saveCache(cache)
             rebuild()
             return Item(newId, toVaultId, remote.version, item.payload)
         } catch (e: ApiClient.ApiException) {
             if (e.code == "version_conflict") { sync(); throw conflict }
-            if (e.code in lostAccess) { sync(); throw if (e.code == "key_changed") keyChanged else readOnly }
+            if (e.code in lostAccess) { sync(); throw readOnly }
             throw e
         }
     }
 
-    /** Writing version 2 items starts in business plan B3; until then a vault whose key changed is read-only here. */
-    private fun sealItem(payload: ItemPayload, vault: VaultInfo, id: String): VSP.Envelope {
-        if (vault.epoch != 1) throw keyChanged
-        return VSP.encryptJson(vault.key, payload.fields, VSP.AAD.item(vault.id, id))
-    }
+    /** Seals an item with its vault's current key and sends it. Every item write goes through here. */
+    private suspend fun <T> sealAndSend(payload: ItemPayload, vaultId: String, id: String, send: suspend (VaultInfo, VSPOrg.SealedItem) -> T): T =
+        withKey(vaultId) { vault ->
+            if (!vault.canEdit) throw readOnly
+            send(vault, VaultKeys.sealItem(payload, vault, id, cache.personal_key_changes))
+        }
 
     /** Forgets a vault on this device at once (you left it); the next sync confirms. */
     internal fun dropVault(id: String) {
@@ -563,7 +577,7 @@ class PassStore(context: Context) {
         val vault = _vaults.value.firstOrNull { it.id == vaultId } ?: throw UserException("Choose a vault.")
         // Every write comes through here (the app, AutoFill, passkeys): viewers can't change anything
         if (!vault.canEdit) throw readOnly
-        if (vault.epoch != 1) throw keyChanged
+        checkKey(vault)   // before uploading any files
         val id = existing?.id ?: UUID.randomUUID().toString()
         val uploaded = mutableListOf<Attachment>()
         try {
@@ -575,8 +589,7 @@ class PassStore(context: Context) {
         val final = if (newFiles.isEmpty() && removed.isEmpty()) payload
             else payload.withAttachments(payload.attachments.filter { kept -> removed.none { it.id == kept.id } } + uploaded)
         try {
-            val envelope = sealItem(final, vault, id)
-            val remote = api.putItem(vaultId, id, envelope, existing?.version ?: 0, vault.epoch)
+            val remote = sealAndSend(final, vaultId, id) { v, data -> api.putItem(vaultId, id, data, existing?.version ?: 0, v.epoch) }
             cache = cache.copy(items = cache.items + (id to remote))
             local.saveCache(cache)
             rebuild()
@@ -585,7 +598,7 @@ class PassStore(context: Context) {
         } catch (e: Exception) {
             discard(vaultId, uploaded)
             if (e is ApiClient.ApiException && e.code == "version_conflict") { sync(); throw conflict }
-            if (e is ApiClient.ApiException && e.code in lostAccess) { sync(); throw if (e.code == "key_changed") keyChanged else readOnly }
+            if (e is ApiClient.ApiException && e.code in lostAccess) { sync(); throw readOnly }
             throw e
         }
     }
