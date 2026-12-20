@@ -1,5 +1,8 @@
 package com.vaultspec.pass
 
+import com.vaultspec.pass.ui.clipboardLimit
+import androidx.compose.runtime.LaunchedEffect
+import com.vaultspec.pass.data.OrgRules
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
@@ -52,11 +55,11 @@ class MainActivity : FragmentActivity() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) {
                 backgroundedAt = SystemClock.elapsedRealtime()
-                if (store.autoLockSeconds == 0) store.lock()
+                if (lockSeconds == 0) store.lock()
             }
 
             override fun onStart(owner: LifecycleOwner) {
-                if (backgroundedAt > 0 && SystemClock.elapsedRealtime() - backgroundedAt >= store.autoLockSeconds * 1000L) store.lock()
+                if (backgroundedAt > 0 && SystemClock.elapsedRealtime() - backgroundedAt >= lockSeconds * 1000L) store.lock()
                 backgroundedAt = 0
                 lifecycleScope.launch { store.sync() }
             }
@@ -65,6 +68,8 @@ class MainActivity : FragmentActivity() {
         setContent {
             PassTheme {
                 val phase by store.phase.collectAsState()
+                val orgs by store.orgs.collectAsState()
+                LaunchedEffect(orgs) { clipboardLimit = store.rules.clearClipboard }
                 var onboarding by rememberSaveable { mutableStateOf("welcome") }
                 when (val p = phase) {
                     PassStore.Phase.Welcome -> when (onboarding) {
@@ -82,6 +87,9 @@ class MainActivity : FragmentActivity() {
             }
         }
     }
+
+    /** Their choice, or sooner if an organisation asks. */
+    private val lockSeconds get() = OrgRules.within(store.autoLockSeconds, store.rules.autoLock?.times(60))
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

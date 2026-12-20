@@ -1,5 +1,6 @@
 package com.vaultspec.pass.ui
 
+import com.vaultspec.pass.data.OrgRules
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.Image
@@ -78,7 +79,7 @@ fun VaultGroupHeader(group: VaultGroup, modifier: Modifier = Modifier) {
 fun OrgNotices(store: PassStore, onView: (OrgInvite) -> Unit) {
     val invites by store.orgInvites.collectAsState()
     val orgs by store.orgs.collectAsState()
-    val held = orgs.filter { !it.isActive || it.problem != null }
+    val held = orgs.filter { !it.isActive || it.problem != null || it.withheld.isNotEmpty() }
     if (invites.isEmpty() && held.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         invites.forEach { invite ->
@@ -90,6 +91,7 @@ fun OrgNotices(store: PassStore, onView: (OrgInvite) -> Unit) {
                              modifier = Modifier.size(20.dp)) },
                       when {
                           problem != null -> "${org.name}: $problem"
+                          org.withheld.isNotEmpty() -> "To open ${org.name}'s vaults, ${OrgRules.fix(org.withheld)}."
                           org.remote.status == "waiting" -> "Waiting for ${org.name} to confirm you."
                           else -> "${org.name} suspended your access, so its vaults aren't shown."
                       })

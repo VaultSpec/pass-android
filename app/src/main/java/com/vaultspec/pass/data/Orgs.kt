@@ -23,8 +23,11 @@ data class OrgInfo(val remote: RemoteOrg, val problem: String? = null) {
     val id get() = remote.id
     val name get() = remote.name
     val isActive get() = remote.status == "active"
-    /** Owners and admins make shared work vaults. */
-    val canCreateVaults get() = isActive && !remote.frozen && problem == null && remote.role in Orgs.MANAGERS
+    /** Why its vaults are held back from this device; empty when they aren't. */
+    val withheld get() = if (isActive) remote.withheld else emptyList()
+    /** Owners and admins make shared work vaults, and everyone if its policies say so. */
+    val canCreateVaults get() = isActive && !remote.frozen && problem == null && withheld.isEmpty() &&
+        (remote.role in Orgs.MANAGERS || remote.policies?.create_vaults == "everyone")
     /** Said wherever its vaults are listed. */
     val access get() = "$name's owners can open these vaults"
 }

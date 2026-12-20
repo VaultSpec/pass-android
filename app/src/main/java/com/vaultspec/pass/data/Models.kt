@@ -164,7 +164,16 @@ data class RemoteOrg(
     val log_seq: Int, val log_head: String, val recovery_epoch: Int, val recovery_public: String? = null, val frozen: Boolean = false,
     /** The teams you're in. */
     val teams: List<MyTeam> = emptyList(),
+    /** Null from servers without policies. */
+    val policies: Policies? = null,
+    /** Why this device gets none of its vaults: "two_step", "second_password" or "app". */
+    val withheld: List<String> = emptyList(),
 )
+
+/** The policies apps follow themselves; the server enforces the rest (api.md "Policies"). */
+@Serializable
+data class Policies(val second_password: Boolean = false, val create_vaults: String = "admins", val second_password_length: Int = 0,
+                    val auto_lock: Int? = null, val clear_clipboard: Int? = null)
 
 /** An invitation to you. [log_hash]: the hash of the organisation's first log entry. */
 @Serializable

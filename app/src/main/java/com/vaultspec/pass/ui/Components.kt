@@ -1,5 +1,6 @@
 package com.vaultspec.pass.ui
 
+import com.vaultspec.pass.data.OrgRules
 import com.vaultspec.pass.data.SiteIcons
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
@@ -821,6 +822,9 @@ data class PasswordGenerator(val length: Int = 20, val uppercase: Boolean = true
     }
 }
 
+/** Seconds, if an organisation asks for less than a minute. */
+var clipboardLimit: Int? = null
+
 /** Copies to the clipboard, marked sensitive so it's hidden from previews, and clears it after 60 seconds. */
 fun copySensitive(context: Context, scope: CoroutineScope, label: String, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -831,7 +835,7 @@ fun copySensitive(context: Context, scope: CoroutineScope, label: String, text: 
     }
     clipboard.setPrimaryClip(clip)
     scope.launch {
-        delay(60_000)
+        delay(OrgRules.within(60, clipboardLimit) * 1000L)
         if (clipboard.primaryClip?.getItemAt(0)?.text == text) {
             if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip() else clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
         }

@@ -33,6 +33,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -179,6 +181,11 @@ class ApiClient(
         json.encodeToString(Setup.serializer(), Setup(cloudToken, device, r.kdf, r.salt, r.auth_key, r.recovery_auth_key, r.public_keys,
             r.public_keys_signature, r.account_key_password, r.account_key_recovery, r.private_keys)), null))
 
+    /** Whether the account has two-step sign-in on now: it may have been turned on after this device signed in. */
+    suspend fun checkTwoStep(cloudToken: String): Boolean = json.parseToJsonElement(authorized("POST", "/auth/two-step",
+        json.encodeToString(JsonObject.serializer(), buildJsonObject { put("cloud_token", cloudToken) })))
+        .jsonObject["two_step"]?.jsonPrimitive?.booleanOrNull == true
+
     suspend fun logout() {
         runCatching { authorized("POST", "/auth/logout", null) }
         clear()
@@ -209,9 +216,9 @@ class ApiClient(
 
     // ─── Vaults ──────────────────────────────────────────────────────────────
 
-    /** Everything since [since], a page at a time: a large vault never has to fit in one answer. app=3: opens team vaults. */
+    /** Everything since [since], a page at a time: a large vault never has to fit in one answer. app=4: follows policies. */
     suspend fun sync(since: Long): SyncResult {
-        val path = "/sync?since=$since&page=1000&app=3"
+        val path = "/sync?since=$since&page=1000&app=4"
         val first: SyncResult = decode(serializer(), authorized("GET", path, null))
         val items = first.items.toMutableList()
         var next = first.next

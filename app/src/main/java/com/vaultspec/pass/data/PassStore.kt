@@ -61,9 +61,9 @@ class PassStore(context: Context) {
 
         /** What to do about a forgotten unlock password. It never reaches VaultSpec, so it can't be reset by email. */
         fun forgotUnlockHelp(previous: Boolean): String = if (previous)
-            "Use your recovery key at pass.vaultspec.me. Without it, your vault can't be opened with your new password, and no one at VaultSpec can open it for you."
+            "Use your recovery key at pass.vaultspec.me. Without it, your vault can't be opened with your new password, and no one at VaultSpec can open it for you. You can start again there with new keys: personal vaults are erased, and vaults at work come back once an admin confirms you."
         else
-            "We can't reset a second password: it never reaches VaultSpec. If your vault is open on another device, or opens there with Face ID, Touch ID or your fingerprint, set a new one there in Settings ▸ Extra Security ▸ Forgot It (you'll need your account password). Otherwise use your recovery key at pass.vaultspec.me. Without either, your vault can't be opened, and no one at VaultSpec can open it for you."
+            "We can't reset a second password: it never reaches VaultSpec. If your vault is open on another device, or opens there with Face ID, Touch ID or your fingerprint, set a new one there in Settings ▸ Extra Security ▸ Forgot It (you'll need your account password). Otherwise use your recovery key at pass.vaultspec.me. Without either, your vault can't be opened, and no one at VaultSpec can open it for you. You can start again there with new keys: personal vaults are erased, and vaults at work come back once an admin confirms you."
     }
 
     private val local = LocalStore(context)
@@ -329,6 +329,7 @@ class PassStore(context: Context) {
     fun disableBiometrics() = local.disableBiometrics()
 
     fun lock() {
+        askedTwoStep = false
         if (_phase.value != Phase.Unlocked || isDemo) return
         accountKey = null
         privateKeys = null
@@ -408,6 +409,7 @@ class PassStore(context: Context) {
             try {
                 fetchChanges()
                 _syncError.value = null
+                if (twoStepIsOn()) fetchChanges()
                 // Neither may hold up or fail the vault itself
                 checkOrgs(cache.orgs)
                 rebuild()
@@ -425,6 +427,20 @@ class PassStore(context: Context) {
                 _syncing.value = false
             }
         }
+    }
+
+    /** What your organisations ask this app to do. */
+    val rules get() = OrgRules.of(orgs.value.map { it.remote })
+    private var askedTwoStep = false
+
+    /**
+     * An organisation holds its vaults back because this device signed in before two-step sign-in was on. Asks once per
+     * unlock whether it is now; true means sync again, to get the vaults.
+     */
+    private suspend fun twoStepIsOn(): Boolean {
+        if (askedTwoStep || orgs.value.none { "two_step" in it.withheld }) return false
+        askedTwoStep = true
+        return try { api.checkTwoStep(freshCloudAccess()) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
     }
 
     private suspend fun fetchChanges() {
@@ -663,6 +679,12 @@ class PassStore(context: Context) {
         if (new != confirmation) throw UserException("The passwords don't match.")
     }
 
+    private fun checkNewSecond(new: String, confirmation: String) {
+        val least = rules.secondPasswordLength
+        if (new.length < least) throw UserException("Use at least $least characters.")
+        checkNew(new, confirmation)
+    }
+
     /** The master key of [password] if it opens the account key; else [wrongPassword]. */
     private suspend fun verifyUnlockPassword(saved: AccountKeys, password: String, error: UserException = wrongPassword): ByteArray {
         val master = masterKey(password, saved.salt, saved.kdf)
@@ -697,15 +719,16 @@ class PassStore(context: Context) {
     suspend fun addSecondPassword(accountPassword: String, new: String, confirmation: String) {
         val saved = account ?: return
         if (saved.usesSecondPassword) return
-        checkNew(new, confirmation)
+        checkNewSecond(new, confirmation)
         val master = verifyUnlockPassword(saved, accountPassword, UserException("Incorrect account password."))
         if (new == accountPassword) throw UserException("Use a different password from your account password.")
         reseal(saved, master, new, "second_password")
+        scope.launch { sync() }                 // an organisation may have been waiting for this
     }
 
     suspend fun changeSecondPassword(current: String, new: String, confirmation: String) {
         val saved = account ?: return
-        checkNew(new, confirmation)
+        checkNewSecond(new, confirmation)
         val master = verifyUnlockPassword(saved, current, UserException("Incorrect second password."))
         reseal(saved, master, new, "second_password")
     }
@@ -719,7 +742,7 @@ class PassStore(context: Context) {
         val key = accountKey
         val keys = privateKeys
         if (saved == null || key == null || keys == null || !saved.usesSecondPassword) throw UserException("Unlock your vault first.")
-        checkNew(new, confirmation)
+        checkNewSecond(new, confirmation)
         if (new == accountPassword) throw UserException("Use a different password from your account password.")
         val credentials = withContext(Dispatchers.Default) { VSP.credentials(new, key) }
         val signature = VSP.sign(keys, VSP.resetUnlockMessage(saved.user_id, VSP.unb64(credentials.salt), VSP.unb64(credentials.auth_key)))

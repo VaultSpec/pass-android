@@ -1,5 +1,6 @@
 package com.vaultspec.pass.ui
 
+import com.vaultspec.pass.data.OrgRules
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +60,9 @@ import com.vaultspec.pass.data.PassStore
 import kotlinx.coroutines.launch
 
 private val autoLockChoices = listOf(0 to "Now", 60 to "1m", 300 to "5m", 900 to "15m", 3600 to "1h")
+/** The choices an organisation's policy leaves, and its own time. */
+private fun lockChoices(most: Int?) = if (most == null) autoLockChoices
+    else autoLockChoices.filter { it.first < most } + (most to (if (most == 3600) "1h" else "${most / 60}m"))
 
 @Composable
 fun SettingsScreen(store: PassStore) {
@@ -124,7 +128,10 @@ fun SettingsScreen(store: PassStore) {
                             Spacer(Modifier.width(Space.md))
                             Text("Lock after leaving the app", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         }
-                        SegmentedControl(autoLockChoices, autoLock, { autoLock = it; store.autoLockSeconds = it })
+                        val most = store.rules.autoLock?.times(60)
+                        SegmentedControl(lockChoices(most), OrgRules.within(autoLock, most), { autoLock = it; store.autoLockSeconds = it })
+                        if (most != null) Text("Your organisation asks for ${most / 60} minute${if (most == 60) "" else "s"} at most.",
+                                               style = MaterialTheme.typography.bodySmall, color = colors.muted)
                     }
                     RowDivider()
                     Action("Account Password", Icons.Outlined.Key) { page = "password" }
