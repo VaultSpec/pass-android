@@ -132,7 +132,7 @@ fun JoinOrgSheet(store: PassStore, invite: OrgInvite, onDismiss: () -> Unit) {
                 RowGroup {
                     Meaning(Ph.Briefcase, "You get a private work vault. Colleagues can't see it, but ${invite.org_name}'s owners can open it with the recovery key, for example if you leave.")
                     RowDivider()
-                    Meaning(Icons.Outlined.VisibilityOff, "Your personal vaults stay yours. Nobody at ${invite.org_name} can open or see them.")
+                    Meaning(Icons.Outlined.VisibilityOff, "Your personal vaults stay yours. ${invite.org_name} can't open or see them unless you share them.")
                     RowDivider()
                     Meaning(Icons.Rounded.Key, "Its admins can sign you out of VaultSpec Pass on all your devices, for example if one is lost.")
                 }
