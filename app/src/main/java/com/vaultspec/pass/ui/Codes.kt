@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.OneTimeCode
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.Reported
 import kotlinx.coroutines.delay
 
 /** Every one-time code in the open vaults, live, tap to copy. */
@@ -70,6 +71,7 @@ fun CodesScreen(store: PassStore, onOpen: (Item) -> Unit, onAdd: () -> Unit) {
                     val (item, label, code) = entry
                     CodeRow(item, label, code, now, onOpen = { onOpen(item) }) {
                         copySensitive(context, scope, "Code", code.code(System.currentTimeMillis())); toast = "Code copied"
+                        store.report(Reported.COPIED, item)
                     }
                 }
             }

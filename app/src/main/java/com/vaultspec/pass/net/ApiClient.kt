@@ -22,6 +22,7 @@ import com.vaultspec.pass.data.Tokens
 import com.vaultspec.pass.data.UserKeys
 import com.vaultspec.pass.data.TeamVaultKey
 import com.vaultspec.pass.data.RemoteTeam
+import com.vaultspec.pass.data.ReportedEvent
 import com.vaultspec.pass.data.TeamKeyChange
 import com.vaultspec.pass.data.VaultKeyChange
 import java.io.IOException
@@ -318,6 +319,12 @@ class ApiClient(
 
     suspend fun answerOrgInvite(id: String, accept: Boolean) {
         authorized("POST", "/org-invites/$id/${if (accept) "accept" else "decline"}", null)
+    }
+
+    suspend fun report(org: String, events: List<ReportedEvent>) {
+        authorized("POST", "/orgs/$org/events", json.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("events", json.encodeToJsonElement(ListSerializer(ReportedEvent.serializer()), events))
+        }))
     }
 
     suspend fun orgLog(org: String, after: Int): OrgLog = decode(serializer(), authorized("GET", "/orgs/$org/log?after=$after", null))

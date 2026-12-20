@@ -225,7 +225,7 @@ internal suspend fun PassStore.changeStaleKeys() {
     try {
         // Checked ahead of time, so saving and autofill don't wait for it. Problems are said when someone saves
         val found = mutableMapOf<String, VaultPin>()
-        for (v in vaults.value.filter { it.canEdit }) {
+        for (v in vaults.value.filter { it.writes }) {
             try { newPin(v)?.let { found[v.id] = it } } catch (e: PassStore.UserException) { /* said when saving */ }
         }
         saveVaultPins(found)

@@ -168,7 +168,13 @@ data class RemoteOrg(
     val policies: Policies? = null,
     /** Why this device gets none of its vaults: "two_step", "second_password" or "app". */
     val withheld: List<String> = emptyList(),
+    /** When its vaults become (or became) read-only, because the plan isn't paid for; null while it is. */
+    val read_only_at: String? = null,
 )
+
+/** Something only this app sees, for the activity log (api.md "Activity"). */
+@Serializable
+data class ReportedEvent(val type: String, val vault_id: String, val item_id: String? = null)
 
 /** The policies apps follow themselves; the server enforces the rest (api.md "Policies"). */
 @Serializable
@@ -217,11 +223,16 @@ data class VaultInfo(
     /** Someone lost access, so this app changes its key after the next sync; [keyProblem] says why it couldn't. */
     val needsNewKey: Boolean = false,
     val keyProblem: String? = null,
+    /** Its organisation's plan isn't paid for, so nobody can change it. */
+    val isReadOnly: Boolean = false,
 ) {
-    val canEdit get() = role in setOf("editor", "admin", "owner")
-    val canRename get() = role in setOf("admin", "owner")
-    /** Admins and the owner add, change and remove members. */
-    val canShare get() = canRename && !isPrivateWork
+    /** Whether your role lets you change items, paid for or not: those people's apps check and change its key. */
+    internal val writes get() = role in setOf("editor", "admin", "owner")
+    private val manages get() = role in setOf("admin", "owner")
+    val canEdit get() = writes && !isReadOnly
+    val canRename get() = manages && !isReadOnly
+    /** Admins and the owner add, change and remove members. Taking access away works in a read-only vault too. */
+    val canShare get() = manages && !isPrivateWork
     val isOwner get() = role == "owner"
     val canLeave get() = !isOwner && !isPrivateWork && isDirect && through.isEmpty()
     /** Your role, as the vault lists say it. */
@@ -231,7 +242,8 @@ data class VaultInfo(
     override fun equals(other: Any?) = other is VaultInfo && id == other.id && name == other.name && role == other.role &&
         icon == other.icon && epoch == other.epoch && invitesReady == other.invitesReady &&
         orgId == other.orgId && isPrivateWork == other.isPrivateWork && canDelete == other.canDelete &&
-        through == other.through && isDirect == other.isDirect && needsNewKey == other.needsNewKey && keyProblem == other.keyProblem
+        through == other.through && isDirect == other.isDirect && needsNewKey == other.needsNewKey && keyProblem == other.keyProblem &&
+        isReadOnly == other.isReadOnly
     override fun hashCode() = id.hashCode()
 }
 

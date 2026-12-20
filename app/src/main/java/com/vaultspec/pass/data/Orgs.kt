@@ -25,8 +25,14 @@ data class OrgInfo(val remote: RemoteOrg, val problem: String? = null) {
     val isActive get() = remote.status == "active"
     /** Why its vaults are held back from this device; empty when they aren't. */
     val withheld get() = if (isActive) remote.withheld else emptyList()
+    /** Its plan isn't paid for, so its vaults can be opened and copied from but not changed (api.md "Billing"). */
+    val isReadOnly get() = isActive && remote.read_only_at?.let { at ->
+        runCatching { java.time.OffsetDateTime.parse(at).toInstant() <= java.time.Instant.now() }.getOrDefault(false)
+    } == true
+    /** Said when someone tries to change them. */
+    val readOnlyReason get() = "$name's vaults are read-only until its plan is paid for."
     /** Owners and admins make shared work vaults, and everyone if its policies say so. */
-    val canCreateVaults get() = isActive && !remote.frozen && problem == null && withheld.isEmpty() &&
+    val canCreateVaults get() = isActive && !remote.frozen && problem == null && withheld.isEmpty() && !isReadOnly &&
         (remote.role in Orgs.MANAGERS || remote.policies?.create_vaults == "everyone")
     /** Said wherever its vaults are listed. */
     val access get() = "$name's owners can open these vaults"
