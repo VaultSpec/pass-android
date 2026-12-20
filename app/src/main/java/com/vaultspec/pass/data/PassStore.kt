@@ -79,6 +79,16 @@ class PassStore(context: Context) {
     /** Sharing: what this device remembers about people's keys, and keys fetched this session. */
     internal var keyPins: MutableMap<String, KeyPin>? = null
     internal val fetchedKeys = mutableMapOf<String, Person>()
+    /** Organisations: what this device remembers of their signed records, and what's wrong with them. */
+    internal var orgPins: MutableMap<String, OrgPin>? = null
+    internal val orgProblems = mutableMapOf<String, String>()
+    private val _orgs = MutableStateFlow<List<OrgInfo>>(emptyList())
+    /** Organisations you're in (not those you were removed from). */
+    val orgs: StateFlow<List<OrgInfo>> = _orgs
+    private val _orgInvites = MutableStateFlow<List<OrgInvite>>(emptyList())
+    /** Invitations to answer. */
+    val orgInvites: StateFlow<List<OrgInvite>> = _orgInvites
+    internal fun dropOrgInvite(id: String) { _orgInvites.value = _orgInvites.value.filter { it.id != id } }
     internal val prefs = context.getSharedPreferences("sharing", Context.MODE_PRIVATE)
     internal fun grantSignature(vaultId: String) = cache.vaults[vaultId]?.grant_signature
     private var pendingSignUp: VSP.NewAccount? = null
@@ -318,6 +328,10 @@ class PassStore(context: Context) {
         privateKeys = null
         keyPins = null
         fetchedKeys.clear()
+        orgPins = null
+        orgProblems.clear()
+        _orgs.value = emptyList()
+        _orgInvites.value = emptyList()
         _vaults.value = emptyList()
         _items.value = emptyList()
         openedFiles.deleteRecursively()
@@ -336,6 +350,10 @@ class PassStore(context: Context) {
         privateKeys = null
         keyPins = null
         fetchedKeys.clear()
+        orgPins = null
+        orgProblems.clear()
+        _orgs.value = emptyList()
+        _orgInvites.value = emptyList()
         _vaults.value = emptyList()
         _items.value = emptyList()
         email = ""
@@ -367,7 +385,7 @@ class PassStore(context: Context) {
     private fun syncAndPrepare() {
         scope.launch {
             sync()
-            if (_syncError.value == null && _vaults.value.isEmpty()) runCatching { createVault("Personal") }
+            if (_syncError.value == null && _vaults.value.none { it.orgId == null }) runCatching { createVault("Personal") }
         }
     }
 
@@ -376,10 +394,16 @@ class PassStore(context: Context) {
         syncLock.withLock {
             _syncing.value = true
             try {
-                cache = cache.apply(api.sync(cache.revision))
-                local.saveCache(cache)
+                fetchChanges()
                 _syncError.value = null
+                // Neither may hold up or fail the vault itself
+                checkOrgs(cache.orgs)
                 rebuild()
+                try {
+                    val invites = api.orgInvites()
+                    if (_phase.value == Phase.Unlocked) _orgInvites.value = invites
+                } catch (e: ApiClient.ApiException) { /* kept as they were */ }
+                if (makePrivateVaults(cache.vaults.values.filter { it.kind == "private" }.mapNotNull { it.org_id }.toSet())) fetchChanges()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -390,20 +414,36 @@ class PassStore(context: Context) {
         }
     }
 
+    private suspend fun fetchChanges() {
+        cache = cache.apply(api.sync(cache.revision))
+        local.saveCache(cache)
+        rebuild()
+    }
+
     /** Decrypts the cache into vaults and items. Anything that doesn't open is skipped, not fatal. */
     private fun rebuild() {
         val keys = privateKeys ?: return
         val userId = account?.user_id ?: return
+        val orgs = cache.orgs.filter { it.status != "removed" }.map { OrgInfo(it, orgProblems[it.id]) }.sortedBy { it.name.lowercase() }
+        _orgs.value = orgs
         val opened = cache.vaults.values.mapNotNull { vault ->
             val wrapped = vault.wrapped_key ?: return@mapNotNull null
-            val key = runCatching { VSP.unwrapVaultKey(wrapped, keys, vault.id, userId) }.getOrNull() ?: return@mapNotNull null
+            val key = runCatching {
+                if (vault.org_id == null) VSP.unwrapVaultKey(wrapped, keys, vault.id, userId)
+                // Organisation vaults use the §8.1 wrap, never §6
+                else VSPOrg.unwrap(wrapped, keys.xwing, Orgs.vaultBinding(vault.id, vault.key_epoch ?: 1, userId, account?.key_version ?: 1))
+            }.getOrNull() ?: return@mapNotNull null
             val meta = vault.metadata?.let { m -> runCatching { VSP.decryptJson(key, m, VSP.AAD.vault(vault.id)) }.getOrNull() }
             fun text(k: String) = meta?.get(k)?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
             val manager = vault.role == "owner" || vault.role == "admin"
             VaultInfo(vault.id, text("name") ?: "Vault", vault.role, key, text("icon").orEmpty(), epoch = vault.key_epoch ?: 1,
                 addedBy = if (vault.role == "owner") null else vault.added_by,
-                invitesReady = if (manager) vault.invites_ready ?: 0 else 0)
-        }.sortedWith(compareBy({ if (it.role == "owner") 0 else 1 }, { it.name.lowercase() }))
+                invitesReady = if (manager) vault.invites_ready ?: 0 else 0, orgId = vault.org_id, isPrivateWork = vault.kind == "private",
+                canDelete = if (vault.org_id == null) vault.role == "owner" else manager && vault.kind != "private" &&
+                    orgs.any { it.id == vault.org_id && it.remote.role in Orgs.MANAGERS })
+            // Personal vaults first, yours before others'; then each organisation's, your private work vault first
+        }.sortedWith(compareBy({ v -> if (v.orgId == null) -1 else orgs.indexOfFirst { it.id == v.orgId } },
+                               { if (if (it.orgId == null) it.isOwner else it.isPrivateWork) 0 else 1 }, { it.name.lowercase() }))
         _vaults.value = opened
         if (_selectedVault.value != null && opened.none { it.id == _selectedVault.value }) selectVault(null)
         val byId = opened.associateBy { it.id }
@@ -445,15 +485,16 @@ class PassStore(context: Context) {
         local.selectedVault = id
     }
 
-    private fun vaultMetadata(key: ByteArray, id: String, name: String, icon: String): VSP.Envelope {
+    internal fun vaultMetadata(key: ByteArray, id: String, name: String, icon: String): VSP.Envelope {
         val fields = mutableMapOf("name" to JsonPrimitive(name.trim()))
         if (icon.isNotBlank()) fields["icon"] = JsonPrimitive(icon)
         return VSP.encryptJson(key, JsonObject(fields), VSP.AAD.vault(id))
     }
 
-    /** A new vault, owned by this account. Returns its id. */
-    suspend fun createVault(name: String, icon: String = ""): String {
+    /** A new vault, owned by this account or, with [org], by that organisation. Returns its id. */
+    suspend fun createVault(name: String, icon: String = "", org: OrgInfo? = null): String {
         if (name.isBlank()) throw UserException("Give the vault a name.")
+        if (org != null) return postOrgVault(org.id, "shared", name, icon).also { sync() }
         val keys = privateKeys ?: throw UserException("Unlock first.")
         val saved = account ?: throw UserException("Unlock first.")
         val id = UUID.randomUUID().toString()

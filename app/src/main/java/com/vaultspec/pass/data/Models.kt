@@ -56,6 +56,9 @@ data class RemoteVault(
     val grant_signature: VSP.Signature? = null,
     /** Admins only: invited people who now have Pass and are waiting for the vault key. */
     val invites_ready: Int? = null,
+    /** Set for an organisation's vault; [kind] is then "shared" or "private". */
+    val org_id: String? = null,
+    val kind: String? = null,
 )
 
 @Serializable
@@ -102,7 +105,33 @@ data class RemoteInvite(
 data class Members(val members: List<RemoteMember>, val invites: List<RemoteInvite> = emptyList())
 
 @Serializable
-data class SyncResult(val revision: Long, val full: Boolean, val vaults: List<RemoteVault>, val items: List<RemoteItem>)
+data class SyncResult(val revision: Long, val full: Boolean, val vaults: List<RemoteVault>, val items: List<RemoteItem>,
+                      /** Every organisation you're in, each time (api.md "Organisations"); missing from older servers. */
+                      val orgs: List<RemoteOrg> = emptyList())
+
+/** [role]: owner, admin, billing, auditor or member. [status]: waiting, active, suspended or removed. */
+@Serializable
+data class RemoteOrg(
+    val id: String, val name: String, val logo: String? = null, val domains: List<String> = emptyList(), val role: String, val status: String,
+    val log_seq: Int, val log_head: String, val recovery_epoch: Int, val recovery_public: String? = null, val frozen: Boolean = false,
+)
+
+/** An invitation to you. [log_hash]: the hash of the organisation's first log entry. */
+@Serializable
+data class OrgInvite(val id: String, val org_id: String, val org_name: String, val logo: String? = null, val role: String,
+                     val invited_by: String, val expires_at: String, val log_hash: String)
+
+@Serializable
+data class OrgPerson(val user_id: String, val email: String, val role: String, val status: String)
+
+@Serializable
+data class OrgLog(val entries: List<VSPOrg.Entry>, val keys: Map<String, VSP.PublicKeys.Serialized>)
+
+/** What an organisation's vault needs besides a personal one's fields. */
+data class OrgVaultFields(val org_id: String, val kind: String, val grant_signature: VSP.Signature, val recovery_key: OrgRecoveryKey)
+
+@Serializable
+data class OrgRecoveryKey(val wrapped: VSP.WrappedKey, val epoch: Int, val grant_signature: VSP.Signature)
 
 // ─── Decrypted model ─────────────────────────────────────────────────────────
 
@@ -116,14 +145,26 @@ data class VaultInfo(
     val addedBy: String? = null,
     /** Invited people who now have Pass and are waiting for you to share the key (admins only). */
     val invitesReady: Int = 0,
+    /** The organisation it belongs to; null for personal vaults. */
+    val orgId: String? = null,
+    /** Your private work vault: never shared, but the organisation's owners can open it with the recovery key. */
+    val isPrivateWork: Boolean = false,
+    /** Personal vaults: the owner. Work vaults: its admins who are also the organisation's owners or admins. */
+    val canDelete: Boolean = false,
 ) {
     val canEdit get() = role in setOf("editor", "admin", "owner")
     val canRename get() = role in setOf("admin", "owner")
     /** Admins and the owner add, change and remove members. */
-    val canShare get() = canRename
+    val canShare get() = canRename && !isPrivateWork
     val isOwner get() = role == "owner"
+    val canLeave get() = !isOwner && !isPrivateWork
+    /** Your role, as the vault lists say it. */
+    val roleLabel get() = if (isPrivateWork) "Private to you at work" else when (role) {
+        "owner" -> "Yours"; "admin" -> "Shared · admin"; "editor" -> "Shared · can edit"; else -> "Shared · view only"
+    }
     override fun equals(other: Any?) = other is VaultInfo && id == other.id && name == other.name && role == other.role &&
-        icon == other.icon && epoch == other.epoch && invitesReady == other.invitesReady
+        icon == other.icon && epoch == other.epoch && invitesReady == other.invitesReady &&
+        orgId == other.orgId && isPrivateWork == other.isPrivateWork && canDelete == other.canDelete
     override fun hashCode() = id.hashCode()
 }
 

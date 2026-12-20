@@ -7,6 +7,11 @@ import com.vaultspec.pass.data.AttachmentUpload
 import com.vaultspec.pass.data.CloudSignIn
 import com.vaultspec.pass.data.CloudTokens
 import com.vaultspec.pass.data.Members
+import com.vaultspec.pass.data.OrgInvite
+import com.vaultspec.pass.data.OrgLog
+import com.vaultspec.pass.data.OrgPerson
+import com.vaultspec.pass.data.OrgRecoveryKey
+import com.vaultspec.pass.data.OrgVaultFields
 import com.vaultspec.pass.data.RemoteInvite
 import com.vaultspec.pass.data.RemoteItem
 import com.vaultspec.pass.data.SessionResponse
@@ -14,14 +19,17 @@ import com.vaultspec.pass.data.StorageUsage
 import com.vaultspec.pass.data.SyncResult
 import com.vaultspec.pass.data.Tokens
 import com.vaultspec.pass.data.UserKeys
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -31,8 +39,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /**
  * Client for the VaultSpec Pass API (FE/spec/api.md), plus the few VaultSpec Cloud calls Pass needs
@@ -199,10 +205,15 @@ class ApiClient(
 
     suspend fun sync(since: Long): SyncResult = decode(serializer(), authorized("GET", "/sync?since=$since", null))
 
-    @Serializable private data class CreateVault(val id: String, val metadata: VSP.Envelope, val wrapped_key: VSP.WrappedKey)
+    @Serializable private data class CreateVault(
+        val id: String, val metadata: VSP.Envelope, val wrapped_key: VSP.WrappedKey, val org_id: String? = null, val kind: String? = null,
+        val grant_signature: VSP.Signature? = null, val recovery_key: OrgRecoveryKey? = null,
+    )
 
-    suspend fun createVault(id: String, metadata: VSP.Envelope, wrappedKey: VSP.WrappedKey) {
-        authorized("POST", "/vaults", json.encodeToString(CreateVault.serializer(), CreateVault(id, metadata, wrappedKey)))
+    /** [org]: for a vault that belongs to an organisation. */
+    suspend fun createVault(id: String, metadata: VSP.Envelope, wrappedKey: VSP.WrappedKey, org: OrgVaultFields? = null) {
+        authorized("POST", "/vaults", json.encodeToString(CreateVault.serializer(),
+            CreateVault(id, metadata, wrappedKey, org?.org_id, org?.kind, org?.grant_signature, org?.recovery_key)))
     }
 
     @Serializable private data class PutItem(val data: VSP.Envelope, val expected_version: Int, val key_epoch: Int)
@@ -267,6 +278,18 @@ class ApiClient(
     suspend fun cancelInvite(vault: String, id: String) {
         authorized("DELETE", "/vaults/$vault/invites/$id", null)
     }
+
+    // ─── Organisations (api.md "Organisations") ──────────────────────────────
+
+    suspend fun orgInvites(): List<OrgInvite> = decode(ListSerializer(OrgInvite.serializer()), authorized("GET", "/org-invites", null))
+
+    suspend fun answerOrgInvite(id: String, accept: Boolean) {
+        authorized("POST", "/org-invites/$id/${if (accept) "accept" else "decline"}", null)
+    }
+
+    suspend fun orgLog(org: String, after: Int): OrgLog = decode(serializer(), authorized("GET", "/orgs/$org/log?after=$after", null))
+
+    suspend fun orgPeople(org: String): List<OrgPerson> = decode(ListSerializer(OrgPerson.serializer()), authorized("GET", "/orgs/$org/people", null))
 
     // ─── Attachments ─────────────────────────────────────────────────────────
 
