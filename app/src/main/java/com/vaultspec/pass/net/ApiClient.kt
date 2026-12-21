@@ -7,7 +7,9 @@ import com.vaultspec.pass.data.AttachmentDownload
 import com.vaultspec.pass.data.AttachmentUpload
 import com.vaultspec.pass.data.CloudSignIn
 import com.vaultspec.pass.data.CloudTokens
+import com.vaultspec.pass.data.LinkChange
 import com.vaultspec.pass.data.Members
+import com.vaultspec.pass.data.NewLink
 import com.vaultspec.pass.data.OrgInvite
 import com.vaultspec.pass.data.OrgLog
 import com.vaultspec.pass.data.OrgPerson
@@ -15,7 +17,9 @@ import com.vaultspec.pass.data.OrgRecoveryKey
 import com.vaultspec.pass.data.OrgVaultFields
 import com.vaultspec.pass.data.RemoteInvite
 import com.vaultspec.pass.data.RemoteItem
+import com.vaultspec.pass.data.RemoteLink
 import com.vaultspec.pass.data.SessionResponse
+import com.vaultspec.pass.data.SharedList
 import com.vaultspec.pass.data.StorageUsage
 import com.vaultspec.pass.data.SyncResult
 import com.vaultspec.pass.data.Tokens
@@ -311,6 +315,30 @@ class ApiClient(
 
     suspend fun cancelInvite(vault: String, id: String) {
         authorized("DELETE", "/vaults/$vault/invites/$id", null)
+    }
+
+    // ─── Links to one item ───────────────────────────────────────────────────
+
+    suspend fun shared(): SharedList = decode(serializer(), authorized("GET", "/shared", null))
+
+    suspend fun createLink(link: NewLink): RemoteLink =
+        decode(serializer(), authorized("POST", "/item-links", json.encodeToString(NewLink.serializer(), link)))
+
+    suspend fun updateLink(id: String, change: LinkChange): RemoteLink =
+        decode(serializer(), authorized("PATCH", "/item-links/$id", json.encodeToString(LinkChange.serializer(), change)))
+
+    suspend fun revokeLink(id: String) {
+        authorized("DELETE", "/item-links/$id", null)
+    }
+
+    /** Have I Been Pwned's list of leaked password hashes that start with [prefix] (five characters), padded so its size says nothing. */
+    suspend fun pwnedRange(prefix: String): String = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url("https://api.pwnedpasswords.com/range/$prefix").header("Add-Padding", "true").build()
+        try {
+            http.newCall(request).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else throw IOException() }
+        } catch (e: IOException) {
+            throw ApiException(0, "breach_check", "Have I Been Pwned couldn't be reached. Try again later.")
+        }
     }
 
     // ─── Organisations (api.md "Organisations") ──────────────────────────────
