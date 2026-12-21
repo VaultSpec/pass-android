@@ -126,7 +126,7 @@ object ControlSize {
     val small = 32.dp
 }
 
-/** How much room the floating navigation takes at the bottom of phone screens. */
+/** How much room the bottom bar takes at the bottom of phone screens. */
 val LocalNavClearance = compositionLocalOf { 0.dp }
 
 private val Inter = FontFamily(

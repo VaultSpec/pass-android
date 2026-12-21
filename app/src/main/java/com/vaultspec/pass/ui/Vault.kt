@@ -2,6 +2,8 @@ package com.vaultspec.pass.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,11 +24,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -38,13 +43,21 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Password
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
@@ -60,8 +73,8 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -80,15 +93,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
@@ -96,12 +125,16 @@ import com.vaultspec.pass.data.OrgInvite
 import com.vaultspec.pass.data.Orgs
 import com.vaultspec.pass.data.PassStore
 import com.vaultspec.pass.data.Reported
+import kotlin.math.asin
+import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    VAULT("Vault", Icons.Rounded.Home), CODES("Codes", Icons.Rounded.Timer), SHARED("Shared", Icons.Rounded.People),
-    HEALTH("Health", Icons.Rounded.Favorite), GENERATOR("Generator", Icons.Rounded.Password), SETTINGS("Settings", Icons.Rounded.Person)
+/** [icon] is for the tablet rail and sidebar, [line] for the phone bar. */
+private enum class Tab(val label: String, val icon: ImageVector, val line: ImageVector) {
+    VAULT("Vault", Icons.Rounded.Home, Icons.Outlined.Home), CODES("Codes", Icons.Rounded.Timer, Icons.Outlined.Timer),
+    SHARED("Shared", Icons.Rounded.People, Icons.Outlined.People), HEALTH("Health", Icons.Rounded.Favorite, Icons.Outlined.FavoriteBorder),
+    GENERATOR("Generator", Icons.Rounded.Password, Icons.Outlined.Password), SETTINGS("Settings", Icons.Rounded.Person, Icons.Outlined.Person)
 }
 
 /** The bar and rail. Shared is there once something is; the generator opens from +. */
@@ -127,10 +160,8 @@ private val ItemType.plural get() = when (this) {
     else -> "${label}s"
 }
 
-private val NavClearance = 112.dp
-
 /**
- * Everything shown while unlocked. Phones get a floating pill bar with a separate "+" button; tablets a vertical
+ * Everything shown while unlocked. Phones get a fixed bottom bar with "+" raised in its centre; tablets a vertical
  * pill with list and detail side by side; large screens a sidebar with categories.
  */
 @Composable
@@ -195,11 +226,15 @@ fun VaultHome(store: PassStore) {
         }
         when (layout) {
             Layout.COMPACT -> Box(Modifier.fillMaxSize()) {
-                CompositionLocalProvider(LocalNavClearance provides if (detailOpen) 0.dp else NavClearance) { content(Modifier.fillMaxSize()) }
+                // The bar covers the system's own too, and + stands above it; screens scroll behind both
+                val clearance = PlusSize / 2 + BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                CompositionLocalProvider(LocalNavClearance provides if (detailOpen) 0.dp else clearance) {
+                    content(Modifier.fillMaxSize().then(if (detailOpen) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars)))
+                }
                 AnimatedVisibility(!detailOpen, Modifier.align(Alignment.BottomCenter),
                                    enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it },
                                    exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it }) {
-                    FloatingNav(navTabs(store, tab), tab, { tab = it }, newItem, Modifier.navigationBarsPadding().padding(bottom = Space.md))
+                    BottomBar(navTabs(store, tab), tab, { tab = it }, newItem, Modifier)
                 }
             }
             Layout.MEDIUM -> Row(Modifier.fillMaxSize()) {
@@ -224,7 +259,7 @@ fun VaultHome(store: PassStore) {
 
 // ─── Navigation ──────────────────────────────────────────────────────────────
 
-/** One circle in the nav pill: solid accent when selected. */
+/** One circle in the tablet rail: solid accent when selected. */
 @Composable
 private fun NavDot(t: Tab, selected: Boolean, size: Dp = 50.dp, onClick: () -> Unit) {
     val p = Palette
@@ -246,19 +281,99 @@ private fun PlusButton(onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun FloatingNav(tabs: List<Tab>, tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-        // A fifth tab still has to fit beside + on a narrow phone
-        val tight = tabs.size > 4
-        Row(Modifier.cardShape(Pill).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(if (tight) 2.dp else 6.dp)) {
-            tabs.forEach { t -> NavDot(t, t == tab, if (tight) 48.dp else 50.dp) { onTab(t) } }
-        }
-        PlusButton(onNew)
+private val BarHeight = 66.dp
+private val PlusSize = 58.dp
+private val NotchGap = 6.dp
+private val NotchShoulder = 10.dp
+private val BarCorner = 24.dp
+/** What the notch takes from the middle of the bar, shoulders included. */
+private val BarCentre = 88.dp
+
+/** The bar's outline: rounded at the top, with a round notch under + whose edges curve into the top line. */
+private object BarShape : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
+        val notch = (PlusSize / 2 + NotchGap).toPx()
+        val shoulder = NotchShoulder.toPx()
+        val corner = BarCorner.toPx()
+        val middle = size.width / 2
+        // The shoulder touches both the top line and the notch, so their centres are notch + shoulder apart
+        val reach = sqrt((notch + shoulder) * (notch + shoulder) - shoulder * shoulder)
+        val angle = Math.toDegrees(asin(shoulder / (notch + shoulder)).toDouble()).toFloat()
+        Outline.Generic(Path().apply {
+            moveTo(0f, size.height)
+            lineTo(0f, corner)
+            arcTo(Rect(0f, 0f, corner * 2, corner * 2), 180f, 90f, false)
+            arcTo(Rect(Offset(middle - reach, shoulder), shoulder), -90f, 90f - angle, false)
+            arcTo(Rect(Offset(middle, 0f), notch), 180f - angle, -(180f - 2 * angle), false)
+            arcTo(Rect(Offset(middle + reach, shoulder), shoulder), 180f + angle, 90f - angle, false)
+            arcTo(Rect(size.width - corner * 2, 0f, size.width, corner * 2), -90f, 90f, false)
+            lineTo(size.width, size.height)
+            close()
+        })
     }
 }
 
-/** Tablets: the same pill, stood on end at the left edge. */
+/**
+ * Phones: a bar fixed to the bottom edge, with + raised in a notch at its centre and a line on the top edge over the
+ * open tab, which slides to the next. Shared joins the left half, so the right half and + never move.
+ */
+@Composable
+private fun BottomBar(tabs: List<Tab>, tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit, modifier: Modifier) {
+    val p = Palette
+    val right = tabs.takeLast(2)
+    val left = tabs - right.toSet()
+    // Labels grow with the system's text size as far as five of them fit
+    val density = LocalDensity.current
+    val label = if (tabs.size > 4) 11.sp else 12.sp
+    Box(modifier.fillMaxWidth()) {
+        CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.1f))) {
+            // Touches on the bar's empty parts stay with it, not the list behind
+            Box(Modifier.padding(top = PlusSize / 2).fillMaxWidth().shadow(12.dp, BarShape, clip = false).clip(BarShape).background(p.surface)
+                    .border(1.dp, p.outline, BarShape).pointerInput(Unit) {}
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = Space.sm).height(BarHeight)) {
+                    val half = (maxWidth - BarCentre) / 2
+                    fun centre(t: Tab): Dp = when (t) {
+                        in left -> half / left.size * (left.indexOf(t) + 0.5f)
+                        in right -> half + BarCentre + half / right.size * (right.indexOf(t) + 0.5f)
+                        else -> maxWidth / 2
+                    }
+                    Row(Modifier.fillMaxSize().selectableGroup()) {
+                        left.forEach { t -> BarTab(t, t == tab, label, Modifier.weight(1f / left.size)) { onTab(t) } }
+                        Spacer(Modifier.width(BarCentre))
+                        right.forEach { t -> BarTab(t, t == tab, label, Modifier.weight(1f / right.size)) { onTab(t) } }
+                    }
+                    // The generator opens from +, so no tab is marked while it's open
+                    if (tab in tabs) {
+                        val width = if (tabs.size > 4) 32.dp else 44.dp
+                        val x by animateDpAsState(centre(tab) - width / 2, tween(220), label = "indicator")
+                        Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(width, 4.dp)
+                                .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)).background(LogoGradient))
+                    }
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.TopCenter).size(PlusSize).shadow(10.dp, CircleShape, ambientColor = p.accent, spotColor = p.accent)
+                .background(BrandGradient).clickable(role = Role.Button, onClick = onNew), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Add, "New item", tint = p.onAccent, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun BarTab(t: Tab, selected: Boolean, label: TextUnit, modifier: Modifier, onClick: () -> Unit) {
+    val p = Palette
+    val tint by animateColorAsState(if (selected) p.accentText else p.muted, tween(180), label = "tab")
+    Column(modifier.fillMaxHeight().selectable(selected, role = Role.Tab, onClick = onClick).padding(top = 6.dp),
+           horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+        Icon(t.line, null, tint = tint, modifier = Modifier.size(24.dp))
+        Text(t.label, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+             style = MaterialTheme.typography.labelSmall.copy(fontSize = label, letterSpacing = 0.sp, lineHeight = 16.sp,
+                                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium))
+    }
+}
+
+/** Tablets: a pill stood on end at the left edge. */
 @Composable
 private fun VerticalNav(store: PassStore, tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
     Column(Modifier.width(92.dp).fillMaxHeight()
@@ -430,7 +545,7 @@ private fun ItemList(
     }
 
     Box(modifier) {
-        LazyColumn(state = listState, contentPadding = PaddingValues(start = Space.lg, end = Space.lg, bottom = clearance + Space.xl),
+        LazyColumn(state = listState, contentPadding = PaddingValues(start = Space.lg, end = Space.lg, bottom = clearance + Space.md),
                    verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
             item {
                 Row(Modifier.fillMaxWidth().height(72.dp), verticalAlignment = Alignment.CenterVertically,
@@ -492,7 +607,7 @@ private fun ItemList(
                 }
             }
         }
-        PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).padding(bottom = clearance + Space.lg))
+        PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).padding(bottom = clearance + Space.md))
     }
 
     joining?.let { JoinOrgSheet(store, it, onDismiss = { joining = null }) }
