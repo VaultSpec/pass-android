@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -57,7 +58,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
@@ -85,6 +85,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -115,7 +116,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vaultspec.pass.data.Item
@@ -132,25 +132,26 @@ import kotlinx.coroutines.launch
 
 /** [icon] is for the tablet rail and sidebar, [line] for the phone bar. */
 private enum class Tab(val label: String, val icon: ImageVector, val line: ImageVector) {
-    VAULT("Vault", Icons.Rounded.Home, Icons.Outlined.Home), CODES("Codes", Icons.Rounded.Timer, Icons.Outlined.Timer),
+    VAULT("Vault", Icons.Rounded.Home, Icons.Outlined.Home),
     SHARED("Shared", Icons.Rounded.People, Icons.Outlined.People), HEALTH("Health", Icons.Rounded.Favorite, Icons.Outlined.FavoriteBorder),
     GENERATOR("Generator", Icons.Rounded.Password, Icons.Outlined.Password), SETTINGS("Settings", Icons.Rounded.Person, Icons.Outlined.Person)
 }
 
-/** The bar and rail. Shared is there once something is; the generator opens from +. */
-@Composable
-private fun navTabs(store: PassStore, current: Tab): List<Tab> {
-    val links by store.links.collectAsState()
-    val vaults by store.sharedVaults.collectAsState()
-    return Tab.entries.filter { it != Tab.GENERATOR && (it != Tab.SHARED || current == Tab.SHARED || links.isNotEmpty() || vaults.isNotEmpty()) }
-}
+/** The bar and rail. The generator opens from +, and one-time codes from the list's chips. */
+private val NavTabs = Tab.entries - Tab.GENERATOR
 
-/** A category in the list: everything, favourites, or one item type. */
+/** A category in the list: everything, live one-time codes, favourites, or one item type. */
 private sealed interface Filter {
     data object All : Filter
+    data object Codes : Filter
     data object Favorites : Filter
     data class OfType(val type: ItemType) : Filter
 }
+
+/** The kinds of item there are, apart from one-time codes, which [Filter.Codes] shows together with those kept in logins. */
+private fun listedTypes(items: List<Item>) = ItemType.entries.filter { t -> t != ItemType.ONE_TIME_CODE && items.any { it.payload.type == t } }
+
+private val Item.hasCode get() = payload.oneTimeCodes.isNotEmpty()
 
 private enum class Layout { COMPACT, MEDIUM, EXPANDED }
 
@@ -194,7 +195,11 @@ fun VaultHome(store: PassStore) {
 
     editing?.let { (item, type) ->
         ItemEditScreen(store, item, type, codeLink = codeLink, prefill = prefill, onDone = { saved ->
-            saved?.let { selectedId = it.id; if (it.payload.type == ItemType.ONE_TIME_CODE) tab = Tab.CODES else tab = Tab.VAULT }
+            saved?.let {
+                tab = Tab.VAULT
+                // A new code shows up among the others, running
+                if (item == null && it.payload.type == ItemType.ONE_TIME_CODE) { filter = Filter.Codes; search = ""; selectedId = null } else selectedId = it.id
+            }
             editing = null; codeLink = null; prefill = emptyMap()
         })
         return
@@ -211,7 +216,6 @@ fun VaultHome(store: PassStore) {
         val content = @Composable { modifier: Modifier ->
             Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
                 when (tab) {
-                    Tab.CODES -> CodesScreen(store, onOpen = { tab = Tab.VAULT; selectedId = it.id }, onAdd = { scanSheet = true })
                     Tab.SHARED -> SharedScreen(store) { tab = Tab.VAULT; selectedId = it.id }
                     Tab.HEALTH -> HealthScreen(store, onOpen = { tab = Tab.VAULT; selectedId = it.id }, onChange = { editing = it to it.payload.type })
                     Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null, onSaveAsLogin = {
@@ -220,7 +224,7 @@ fun VaultHome(store: PassStore) {
                     Tab.SETTINGS -> SettingsScreen(store)
                     Tab.VAULT -> VaultPane(store, items, filter, { filter = it }, search, { search = it }, listState, selectedId,
                                            { selectedId = it }, onEdit = { editing = it to it.payload.type },
-                                           onManageVaults = { managingVaults = true })
+                                           onManageVaults = { managingVaults = true }, onAddCode = { scanSheet = true })
                 }
             }
         }
@@ -234,7 +238,7 @@ fun VaultHome(store: PassStore) {
                 AnimatedVisibility(!detailOpen, Modifier.align(Alignment.BottomCenter),
                                    enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it },
                                    exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it }) {
-                    BottomBar(navTabs(store, tab), tab, { tab = it }, newItem, Modifier)
+                    BottomBar(tab, { tab = it }, newItem)
                 }
             }
             Layout.MEDIUM -> Row(Modifier.fillMaxSize()) {
@@ -315,18 +319,17 @@ private object BarShape : Shape {
 
 /**
  * Phones: a bar fixed to the bottom edge, with + raised in a notch at its centre and a line on the top edge over the
- * open tab, which slides to the next. Shared joins the left half, so the right half and + never move.
+ * open tab, which slides to the next.
  */
 @Composable
-private fun BottomBar(tabs: List<Tab>, tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit, modifier: Modifier) {
+private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
     val p = Palette
-    val right = tabs.takeLast(2)
-    val left = tabs - right.toSet()
-    // Labels grow with the system's text size as far as five of them fit
+    val left = NavTabs.take(2)
+    val right = NavTabs.drop(2)
+    // Labels grow with the system's text size as far as they fit
     val density = LocalDensity.current
-    val label = if (tabs.size > 4) 11.sp else 12.sp
-    Box(modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.1f))) {
+    Box(Modifier.fillMaxWidth()) {
+        CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
             // Touches on the bar's empty parts stay with it, not the list behind
             Box(Modifier.padding(top = PlusSize / 2).fillMaxWidth().shadow(12.dp, BarShape, clip = false).clip(BarShape).background(p.surface)
                     .border(1.dp, p.outline, BarShape).pointerInput(Unit) {}
@@ -339,13 +342,13 @@ private fun BottomBar(tabs: List<Tab>, tab: Tab, onTab: (Tab) -> Unit, onNew: ()
                         else -> maxWidth / 2
                     }
                     Row(Modifier.fillMaxSize().selectableGroup()) {
-                        left.forEach { t -> BarTab(t, t == tab, label, Modifier.weight(1f / left.size)) { onTab(t) } }
+                        left.forEach { t -> BarTab(t, t == tab, Modifier.weight(1f / left.size)) { onTab(t) } }
                         Spacer(Modifier.width(BarCentre))
-                        right.forEach { t -> BarTab(t, t == tab, label, Modifier.weight(1f / right.size)) { onTab(t) } }
+                        right.forEach { t -> BarTab(t, t == tab, Modifier.weight(1f / right.size)) { onTab(t) } }
                     }
                     // The generator opens from +, so no tab is marked while it's open
-                    if (tab in tabs) {
-                        val width = if (tabs.size > 4) 32.dp else 44.dp
+                    if (tab in NavTabs) {
+                        val width = 44.dp
                         val x by animateDpAsState(centre(tab) - width / 2, tween(220), label = "indicator")
                         Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(width, 4.dp)
                                 .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)).background(LogoGradient))
@@ -361,14 +364,14 @@ private fun BottomBar(tabs: List<Tab>, tab: Tab, onTab: (Tab) -> Unit, onNew: ()
 }
 
 @Composable
-private fun BarTab(t: Tab, selected: Boolean, label: TextUnit, modifier: Modifier, onClick: () -> Unit) {
+private fun BarTab(t: Tab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val p = Palette
     val tint by animateColorAsState(if (selected) p.accentText else p.muted, tween(180), label = "tab")
     Column(modifier.fillMaxHeight().selectable(selected, role = Role.Tab, onClick = onClick).padding(top = 6.dp),
            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         Icon(t.line, null, tint = tint, modifier = Modifier.size(24.dp))
         Text(t.label, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
-             style = MaterialTheme.typography.labelSmall.copy(fontSize = label, letterSpacing = 0.sp, lineHeight = 16.sp,
+             style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, letterSpacing = 0.sp, lineHeight = 16.sp,
                                                              fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium))
     }
 }
@@ -383,7 +386,7 @@ private fun VerticalNav(store: PassStore, tab: Tab, onTab: (Tab) -> Unit, onNew:
         LogoCircle(44.dp)
         Spacer(Modifier.weight(1f))
         Column(Modifier.cardShape(Pill).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            navTabs(store, tab).forEach { t -> NavDot(t, t == tab) { onTab(t) } }
+            NavTabs.forEach { t -> NavDot(t, t == tab) { onTab(t) } }
         }
         PlusButton(onNew)
         Spacer(Modifier.weight(1f))
@@ -399,7 +402,7 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
     val vaults by store.vaults.collectAsState()
     val orgs by store.orgs.collectAsState()
     val selectedVault by store.selectedVault.collectAsState()
-    val types = ItemType.entries.filter { t -> items.any { it.payload.type == t } }
+    val types = listedTypes(items)
     Column(Modifier.width(272.dp).fillMaxHeight()
                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
                .padding(Space.lg)) {
@@ -414,7 +417,7 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
         PrimaryButton("New Item", onNew)
         Spacer(Modifier.height(Space.lg))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            Tab.entries.filter { it == Tab.GENERATOR || it in navTabs(store, tab) }.forEach { t ->
+            Tab.entries.forEach { t ->
                 SidebarItem(if (t == Tab.HEALTH) "Password Health" else t.label, t.icon, null, t == tab && (t != Tab.VAULT || filter == Filter.All)) {
                     onTab(t); if (t == Tab.VAULT) onFilter(Filter.All)
                 }
@@ -440,6 +443,7 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
             }
             Text("Categories", style = MaterialTheme.typography.titleSmall, color = p.muted,
                  modifier = Modifier.padding(start = Space.lg, top = Space.xl, bottom = Space.sm))
+            SidebarItem("Codes", Icons.Rounded.Timer, items.count { it.hasCode }, tab == Tab.VAULT && filter == Filter.Codes) { onFilter(Filter.Codes) }
             val favorites = items.count { it.payload.favorite }
             if (favorites > 0) SidebarItem("Favorites", Icons.Rounded.Star, favorites, tab == Tab.VAULT && filter == Filter.Favorites, Favorite) {
                 onFilter(Filter.Favorites)
@@ -471,7 +475,7 @@ private fun SidebarItem(label: String, icon: ImageVector, count: Int?, selected:
 @Composable
 private fun VaultPane(
     store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
-    listState: LazyListState, selectedId: String?, onSelectId: (String?) -> Unit, onEdit: (Item) -> Unit, onManageVaults: () -> Unit,
+    listState: LazyListState, selectedId: String?, onSelectId: (String?) -> Unit, onEdit: (Item) -> Unit, onManageVaults: () -> Unit, onAddCode: () -> Unit,
 ) {
     val selected = items.firstOrNull { it.id == selectedId }
     val onMoved = { moved: Item ->
@@ -483,7 +487,7 @@ private fun VaultPane(
         val roomy = maxWidth >= 1000.dp
         val list = @Composable { modifier: Modifier ->
             ItemList(store, items, filter, onFilter, search, onSearch, listState, if (wide) selectedId else null, modifier,
-                     onSelect = { onSelectId(it.id) }, onManageVaults = onManageVaults)
+                     onSelect = { onSelectId(it.id) }, onManageVaults = onManageVaults, onAddCode = onAddCode)
         }
         if (wide) {
             Row(Modifier.fillMaxSize()) {
@@ -512,7 +516,7 @@ private fun VaultPane(
 @Composable
 private fun ItemList(
     store: PassStore, items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit, search: String, onSearch: (String) -> Unit,
-    listState: LazyListState, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit, onManageVaults: () -> Unit,
+    listState: LazyListState, selectedId: String?, modifier: Modifier, onSelect: (Item) -> Unit, onManageVaults: () -> Unit, onAddCode: () -> Unit,
 ) {
     val syncError by store.syncError.collectAsState()
     val allItems by store.items.collectAsState()
@@ -534,6 +538,7 @@ private fun ItemList(
         val pl = item.payload
         val inFilter = when (val f = filter) {
             Filter.All -> true
+            Filter.Codes -> item.hasCode
             Filter.Favorites -> pl.favorite
             is Filter.OfType -> pl.type == f.type
         }
@@ -541,8 +546,11 @@ private fun ItemList(
     }
     val home = filter == Filter.All && search.isBlank()
     val heading = when (val f = filter) {
-        Filter.All -> "Results"; Filter.Favorites -> "Favorites"; is Filter.OfType -> f.type.plural
+        Filter.All -> "Results"; Filter.Codes -> "One-Time Codes"; Filter.Favorites -> "Favorites"; is Filter.OfType -> f.type.plural
     }
+
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    if (filter == Filter.Codes) LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
 
     Box(modifier) {
         LazyColumn(state = listState, contentPadding = PaddingValues(start = Space.lg, end = Space.lg, bottom = clearance + Space.md),
@@ -557,16 +565,8 @@ private fun ItemList(
                     RoundAction(Icons.Outlined.Lock, "Lock", { store.lock() }, bordered = true)
                 }
             }
-            item { SearchPill(search, onSearch, visible.size, filterActive = filter != Filter.All) { filtering = true } }
-            if (filter != Filter.All) item {
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    Row(Modifier.height(36.dp).clip(Pill).background(p.accent).clickable { onFilter(Filter.All) }.padding(start = 14.dp, end = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(heading, style = MaterialTheme.typography.labelMedium, color = p.onAccent)
-                        Icon(Icons.Rounded.Close, "Clear filter", tint = p.onAccent, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
+            item { SearchPill(search, onSearch, visible.size, filterActive = filter is Filter.OfType) { filtering = true } }
+            item { FilterChips(items, filter, onFilter) }
             item { OrgNotices(store) { joining = it } }
             syncError?.let { message ->
                 item {
@@ -580,7 +580,21 @@ private fun ItemList(
                     }
                 }
             }
-            if (visible.isEmpty()) {
+            if (filter == Filter.Codes) {
+                item(key = "h-codes") { SectionTitle(heading, Modifier.padding(top = Space.sm), action = "Add Code", onAction = onAddCode) }
+                if (visible.isEmpty()) item {
+                    if (search.isBlank()) EmptyState(Icons.Rounded.Timer, "No one-time codes yet",
+                                                     "Scan the QR code a site shows when you turn on two-factor sign-in, or add a setup key to a login.",
+                                                     Modifier.fillMaxWidth().padding(top = Space.lg))
+                    else EmptyState(Icons.Rounded.Search, "No matches", "Try a different search.", Modifier.fillMaxWidth().padding(top = Space.lg))
+                }
+                items(visible.flatMap { item -> item.payload.oneTimeCodes.map { item to it } }, key = { (item, code) -> "code-${item.id}/${code.first}" }) { (item, entry) ->
+                    val (_, label, code) = entry
+                    CodeRow(item, label.takeIf { item.payload.oneTimeCodes.size > 1 }, code, now, item.id == selectedId, onOpen = { onSelect(item) }) {
+                        copy("Code", code.code(System.currentTimeMillis())); store.report(Reported.COPIED, item)
+                    }
+                }
+            } else if (visible.isEmpty()) {
                 item {
                     EmptyState(if (search.isBlank()) Icons.Rounded.Shield else Icons.Rounded.Search,
                                if (search.isBlank()) "Nothing here yet" else "No matches",
@@ -667,13 +681,38 @@ private fun ItemCard(item: Item, selected: Boolean, onCopy: (String, String) -> 
     }
 }
 
+/** The quick ways into the list. A kind picked in the filter sheet joins them until it's cleared. */
+@Composable
+private fun FilterChips(items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        FilterChip("All", null, filter == Filter.All) { onFilter(Filter.All) }
+        FilterChip("Codes", Icons.Rounded.Timer, filter == Filter.Codes) { onFilter(Filter.Codes) }
+        if (filter == Filter.Favorites || items.any { it.payload.favorite }) FilterChip("Favorites", Icons.Rounded.Star, filter == Filter.Favorites) { onFilter(Filter.Favorites) }
+        if (filter is Filter.OfType) FilterChip(filter.type.plural, filter.type.icon, true, clear = true) { onFilter(Filter.All) }
+    }
+}
+
+@Composable
+private fun FilterChip(label: String, icon: ImageVector?, selected: Boolean, clear: Boolean = false, onClick: () -> Unit) {
+    val p = Palette
+    val tint = if (selected) p.onAccent else p.text
+    Row(Modifier.height(38.dp).cardShape(Pill, color = if (selected) p.accent else null).selectable(selected, role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        icon?.let { Icon(it, null, tint = tint, modifier = Modifier.size(16.dp)) }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = tint)
+        if (clear) Icon(Icons.Rounded.Close, "Clear filter", tint = tint, modifier = Modifier.size(16.dp))
+    }
+}
+
 @Composable
 private fun FilterSheet(items: List<Item>, filter: Filter, onPick: (Filter) -> Unit, onDismiss: () -> Unit) {
     val p = Palette
-    val types = ItemType.entries.filter { t -> items.any { it.payload.type == t } }
+    val types = listedTypes(items)
     val check = @Composable { on: Boolean -> if (on) Icon(Icons.Rounded.Check, "Selected", tint = p.text) }
     PassSheet(onDismiss, "Filter", "Show one kind of item.") {
         SheetRow("All Items", "${items.size}", { onPick(Filter.All) }, { check(filter == Filter.All) }) { IconDisc(Icons.Rounded.Apps, size = 44.dp) }
+        val codes = items.count { it.hasCode }
+        if (codes > 0) SheetRow("Codes", "$codes", { onPick(Filter.Codes) }, { check(filter == Filter.Codes) }) { IconDisc(Icons.Rounded.Timer, size = 44.dp) }
         val favorites = items.count { it.payload.favorite }
         if (favorites > 0) SheetRow("Favorites", "$favorites", { onPick(Filter.Favorites) }, { check(filter == Filter.Favorites) }) {
             IconDisc(Icons.Rounded.Star, tint = Favorite, size = 44.dp)
