@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -367,7 +368,8 @@ private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
 private fun BarTab(t: Tab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val p = Palette
     val tint by animateColorAsState(if (selected) p.accentText else p.muted, tween(180), label = "tab")
-    Column(modifier.fillMaxHeight().selectable(selected, role = Role.Tab, onClick = onClick).padding(top = 6.dp),
+    // No ripple: it would fill the tab's square. The line and the colour show the tap
+    Column(modifier.fillMaxHeight().selectable(selected, remember { MutableInteractionSource() }, indication = null, role = Role.Tab, onClick = onClick).padding(top = 6.dp),
            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         Icon(t.line, null, tint = tint, modifier = Modifier.size(24.dp))
         Text(t.label, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
