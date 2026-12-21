@@ -88,6 +88,14 @@ class PassStore(context: Context) {
     private val _orgInvites = MutableStateFlow<List<OrgInvite>>(emptyList())
     /** Invitations to answer. */
     val orgInvites: StateFlow<List<OrgInvite>> = _orgInvites
+    private val _links = MutableStateFlow<List<ItemLink>>(emptyList())
+    /** Your links to single items, and vaults other people can open too (Links.kt). */
+    val links: StateFlow<List<ItemLink>> = _links
+    private val _sharedVaults = MutableStateFlow<List<SharedVault>>(emptyList())
+    val sharedVaults: StateFlow<List<SharedVault>> = _sharedVaults
+    internal fun setShared(links: List<ItemLink>, vaults: List<SharedVault> = _sharedVaults.value) { _links.value = links; _sharedVaults.value = vaults }
+    /** The last breach check, for this session only (Health.kt). */
+    val breachCheck = MutableStateFlow<BreachCheck?>(null)
     internal fun dropOrgInvite(id: String) { _orgInvites.value = _orgInvites.value.filter { it.id != id } }
     internal val prefs = context.getSharedPreferences("sharing", Context.MODE_PRIVATE)
     internal fun remoteVault(id: String) = cache.vaults[id]
@@ -342,6 +350,8 @@ class PassStore(context: Context) {
         teamSeeds.clear()
         _orgs.value = emptyList()
         _orgInvites.value = emptyList()
+        setShared(emptyList(), emptyList())
+        breachCheck.value = null
         _vaults.value = emptyList()
         _items.value = emptyList()
         openedFiles.deleteRecursively()
@@ -369,6 +379,8 @@ class PassStore(context: Context) {
         teamSeeds.clear()
         _orgs.value = emptyList()
         _orgInvites.value = emptyList()
+        setShared(emptyList(), emptyList())
+        breachCheck.value = null
         _vaults.value = emptyList()
         _items.value = emptyList()
         email = ""
@@ -421,6 +433,7 @@ class PassStore(context: Context) {
                 } catch (e: ApiClient.ApiException) { /* kept as they were */ }
                 if (makePrivateVaults(cache.vaults.values.filter { it.kind == "private" }.mapNotNull { it.org_id }.toSet())) fetchChanges()
                 scope.launch { runCatching { changeStaleKeys() } }
+                scope.launch { runCatching { loadShared() } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -504,6 +517,14 @@ class PassStore(context: Context) {
             Item("demo-$i", e.str("vault"), 1, ItemPayload(e["payload"] as JsonObject))
         }.sortedBy { it.payload.displayTitle.lowercase() }
         selectVault(null)
+        fun link(title: String, emails: List<String>, once: Boolean, views: Int, days: Long, status: String = "active") =
+            _items.value.firstOrNull { it.payload.title == title }?.let {
+                ItemLink("link-$title", it.id, title, it.payload.type, ItemLinks.url("demo", "demo"), emails, once, views,
+                         java.time.Instant.now().plus(days, java.time.temporal.ChronoUnit.DAYS), status)
+            }
+        setShared(listOfNotNull(link("Home Wi-Fi", emptyList(), false, 3, 14), link("Netflix", listOf("maya@example.com"), false, 0, 7),
+                                link("GitHub", emptyList(), true, 1, 30, "opened")),
+                  listOf(SharedVault("v-family", 2), SharedVault("v-work", 1, 1)))
         _phase.value = Phase.Unlocked
     }
 

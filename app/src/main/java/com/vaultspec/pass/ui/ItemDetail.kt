@@ -66,6 +66,7 @@ import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
 import com.vaultspec.pass.data.Passkey
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.canShare
 import com.vaultspec.pass.data.Reported
 import com.vaultspec.pass.data.variables
 import kotlinx.coroutines.delay
@@ -123,6 +124,7 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
     val colors = Palette
     val scroll = rememberScrollState()
     var moving by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     var removingPasskey by remember { mutableStateOf<Passkey?>(null) }
     var openingId by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf<Attachment?>(null) }
@@ -147,10 +149,12 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
         }
     }
 
+    if (sharing) ShareItemSheet(store, item, onDismiss = { sharing = false })
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(if (scroll.value > 220) p.displayTitle else "", centered = true, divider = scroll.value > 0,
                    navigation = if (wide) null else { { RoundAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, bordered = true) } }) {
+                if (store.canShare(item)) RoundAction(Icons.Rounded.IosShare, "Share", { sharing = true }, bordered = true)
                 if (canMove) RoundAction(Icons.AutoMirrored.Rounded.DriveFileMove, "Move to another vault", { moving = true }, bordered = true)
                 if (vault?.canEdit == true) {
                     RoundAction(if (p.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,

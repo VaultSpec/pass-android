@@ -179,7 +179,9 @@ data class ReportedEvent(val type: String, val vault_id: String, val item_id: St
 /** The policies apps follow themselves; the server enforces the rest (api.md "Policies"). */
 @Serializable
 data class Policies(val second_password: Boolean = false, val create_vaults: String = "admins", val second_password_length: Int = 0,
-                    val auto_lock: Int? = null, val clear_clipboard: Int? = null)
+                    val auto_lock: Int? = null, val clear_clipboard: Int? = null,
+                    /** Who may take items out of work vaults: "everyone" or "admins". */
+                    val move_out: String? = null)
 
 /** An invitation to you. [log_hash]: the hash of the organisation's first log entry. */
 @Serializable

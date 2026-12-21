@@ -51,8 +51,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -85,6 +87,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemType
@@ -97,7 +100,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class Tab(val label: String, val icon: ImageVector) {
-    VAULT("Vault", Icons.Rounded.Home), CODES("Codes", Icons.Rounded.Timer), GENERATOR("Generator", Icons.Rounded.Password), SETTINGS("Settings", Icons.Rounded.Person)
+    VAULT("Vault", Icons.Rounded.Home), CODES("Codes", Icons.Rounded.Timer), SHARED("Shared", Icons.Rounded.People),
+    HEALTH("Health", Icons.Rounded.Favorite), GENERATOR("Generator", Icons.Rounded.Password), SETTINGS("Settings", Icons.Rounded.Person)
+}
+
+/** The bar and rail. Shared is there once something is; the generator opens from +. */
+@Composable
+private fun navTabs(store: PassStore, current: Tab): List<Tab> {
+    val links by store.links.collectAsState()
+    val vaults by store.sharedVaults.collectAsState()
+    return Tab.entries.filter { it != Tab.GENERATOR && (it != Tab.SHARED || current == Tab.SHARED || links.isNotEmpty() || vaults.isNotEmpty()) }
 }
 
 /** A category in the list: everything, favourites, or one item type. */
@@ -169,6 +181,8 @@ fun VaultHome(store: PassStore) {
             Box(modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))) {
                 when (tab) {
                     Tab.CODES -> CodesScreen(store, onOpen = { tab = Tab.VAULT; selectedId = it.id }, onAdd = { scanSheet = true })
+                    Tab.SHARED -> SharedScreen(store) { tab = Tab.VAULT; selectedId = it.id }
+                    Tab.HEALTH -> HealthScreen(store, onOpen = { tab = Tab.VAULT; selectedId = it.id }, onChange = { editing = it to it.payload.type })
                     Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null, onSaveAsLogin = {
                         prefill = it; editing = null to ItemType.LOGIN
                     })
@@ -185,7 +199,7 @@ fun VaultHome(store: PassStore) {
                 AnimatedVisibility(!detailOpen, Modifier.align(Alignment.BottomCenter),
                                    enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it },
                                    exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it }) {
-                    FloatingNav(tab, { tab = it }, newItem, Modifier.navigationBarsPadding().padding(bottom = Space.md))
+                    FloatingNav(navTabs(store, tab), tab, { tab = it }, newItem, Modifier.navigationBarsPadding().padding(bottom = Space.md))
                 }
             }
             Layout.MEDIUM -> Row(Modifier.fillMaxSize()) {
@@ -204,16 +218,17 @@ fun VaultHome(store: PassStore) {
     scanError?.let { message ->
         InfoDialog("Can't add this code", message, onDismiss = { scanError = null })
     }
-    if (creating) NewItemSheet(onDismiss = { creating = false }, onPick = { creating = false; editing = null to it })
+    if (creating) NewItemSheet(onDismiss = { creating = false }, onPick = { creating = false; editing = null to it },
+                              onGenerate = { creating = false; tab = Tab.GENERATOR })
 }
 
 // ─── Navigation ──────────────────────────────────────────────────────────────
 
 /** One circle in the nav pill: solid accent when selected. */
 @Composable
-private fun NavDot(t: Tab, selected: Boolean, onClick: () -> Unit) {
+private fun NavDot(t: Tab, selected: Boolean, size: Dp = 50.dp, onClick: () -> Unit) {
     val p = Palette
-    Box(Modifier.size(50.dp).clip(CircleShape).background(if (selected) p.accent else p.raised).clickable(onClick = onClick),
+    Box(Modifier.size(size).clip(CircleShape).background(if (selected) p.accent else p.raised).clickable(onClick = onClick),
         contentAlignment = Alignment.Center) {
         Icon(t.icon, t.label, tint = if (selected) p.onAccent else p.text, modifier = Modifier.size(22.dp))
     }
@@ -232,10 +247,12 @@ private fun PlusButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun FloatingNav(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit, modifier: Modifier) {
+private fun FloatingNav(tabs: List<Tab>, tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit, modifier: Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-        Row(Modifier.cardShape(Pill).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Tab.entries.forEach { t -> NavDot(t, t == tab) { onTab(t) } }
+        // A fifth tab still has to fit beside + on a narrow phone
+        val tight = tabs.size > 4
+        Row(Modifier.cardShape(Pill).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(if (tight) 2.dp else 6.dp)) {
+            tabs.forEach { t -> NavDot(t, t == tab, if (tight) 48.dp else 50.dp) { onTab(t) } }
         }
         PlusButton(onNew)
     }
@@ -251,7 +268,7 @@ private fun VerticalNav(store: PassStore, tab: Tab, onTab: (Tab) -> Unit, onNew:
         LogoCircle(44.dp)
         Spacer(Modifier.weight(1f))
         Column(Modifier.cardShape(Pill).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Tab.entries.forEach { t -> NavDot(t, t == tab) { onTab(t) } }
+            navTabs(store, tab).forEach { t -> NavDot(t, t == tab) { onTab(t) } }
         }
         PlusButton(onNew)
         Spacer(Modifier.weight(1f))
@@ -282,8 +299,8 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
         PrimaryButton("New Item", onNew)
         Spacer(Modifier.height(Space.lg))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            Tab.entries.forEach { t ->
-                SidebarItem(t.label, t.icon, null, t == tab && (t != Tab.VAULT || filter == Filter.All)) {
+            Tab.entries.filter { it == Tab.GENERATOR || it in navTabs(store, tab) }.forEach { t ->
+                SidebarItem(if (t == Tab.HEALTH) "Password Health" else t.label, t.icon, null, t == tab && (t != Tab.VAULT || filter == Filter.All)) {
                     onTab(t); if (t == Tab.VAULT) onFilter(Filter.All)
                 }
             }
@@ -556,8 +573,9 @@ private fun FilterSheet(items: List<Item>, filter: Filter, onPick: (Filter) -> U
 
 /** The "what are you adding?" sheet: every item type, grouped, with a line about what it holds. */
 @Composable
-private fun NewItemSheet(onDismiss: () -> Unit, onPick: (ItemType) -> Unit) {
+private fun NewItemSheet(onDismiss: () -> Unit, onPick: (ItemType) -> Unit, onGenerate: () -> Unit) {
     PassSheet(onDismiss, "New item", "Choose what you're saving. Any item can hold extra fields and sections.") {
+        SheetRow("Generator", "Make a password, username or PIN", onGenerate) { IconDisc(Icons.Rounded.Password, Accent, 44.dp) }
         newItemGroups.forEach { (group, types) ->
             SheetHeading(group)
             types.forEach { type -> SheetRow(type.label, type.blurb, { onPick(type) }) { TypeTile(type, 44.dp) } }

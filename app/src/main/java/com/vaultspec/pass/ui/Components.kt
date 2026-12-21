@@ -114,6 +114,7 @@ import com.vaultspec.pass.data.FieldKind
 import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
+import com.vaultspec.pass.data.VaultHealth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -775,7 +776,7 @@ enum class Strength(val label: String, val color: Color) {
             if (password.any { it.isUpperCase() }) pool += 26
             if (password.any { it.isDigit() }) pool += 10
             if (password.any { !it.isLetterOrDigit() }) pool += 32
-            val bits = password.length * ln(maxOf(pool, 1).toDouble()) / ln(2.0)
+            val bits = VaultHealth.guessLength(password) * ln(maxOf(pool, 1).toDouble()) / ln(2.0)
             return when { bits < 45 -> WEAK; bits < 60 -> FAIR; bits < 80 -> GOOD; else -> STRONG }
         }
     }
