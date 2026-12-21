@@ -77,23 +77,27 @@ object Orgs {
     fun vaultBinding(vault: String, epoch: Int, user: String, keyVersion: Int) =
         VSPOrg.Binding(VSPOrg.KeyType.VAULT, vault, epoch, VSPOrg.RecipientKind.USER, user, keyVersion)
 
+    /** The organisation's recovery key, if it's the one its signed record names. */
+    fun recoveryKey(org: RemoteOrg, state: VSPOrg.State): VaultKeys.Recovery {
+        val xwing = org.recovery_public?.let(VSP::unb64)
+        val logged = state.recovery
+        if (xwing == null || logged == null || logged.epoch != org.recovery_epoch || VSPOrg.xwingKeyHash(xwing) != logged.key_hash) {
+            throw LogProblem("The organisation's recovery key doesn't match its signed record.")
+        }
+        return VaultKeys.Recovery(xwing, logged.epoch)
+    }
+
     /**
      * A new organisation vault: its key wrapped for its maker and for the recovery key (checked against the log),
      * both grants signed.
      */
     fun vaultKeys(org: RemoteOrg, state: VSPOrg.State, vault: String, key: ByteArray, kind: String, me: String, keyVersion: Int,
                   keys: VSP.PrivateKeys): Pair<VSP.WrappedKey, OrgVaultFields> {
-        val recovery = org.recovery_public?.let(VSP::unb64)
-        val logged = state.recovery
-        if (recovery == null || logged == null || logged.epoch != org.recovery_epoch || VSPOrg.xwingKeyHash(recovery) != logged.key_hash) {
-            throw LogProblem("The organisation's recovery key doesn't match its signed record.")
-        }
+        val recovery = recoveryKey(org, state)
         val mine = vaultBinding(vault, 1, me, keyVersion)
-        val recoverable = VSPOrg.Binding(VSPOrg.KeyType.VAULT, vault, 1, VSPOrg.RecipientKind.RECOVERY, org.id, logged.epoch)
         return VSPOrg.wrap(key, keys.publicKeys().xwing, mine) to OrgVaultFields(
             org.id, kind, VSP.sign(keys, VSPOrg.grantMessage(org.id, mine, "admin", key, me)),
-            OrgRecoveryKey(VSPOrg.wrap(key, recovery, recoverable), logged.epoch,
-                           VSP.sign(keys, VSPOrg.grantMessage(org.id, recoverable, "recovery", key, me))))
+            VaultKeys.recoveryGrant(org.id, recovery, vault, 1, key, me, keys))
     }
 
     private fun host(url: String): String? = url.trim().takeIf { it.isNotEmpty() }?.let { text ->
@@ -175,7 +179,7 @@ private suspend fun PassStore.advance(org: RemoteOrg) {
     pinOrg(org.id) { it.copy(state = state) }
 }
 
-private fun PassStore.checked(id: String): Pair<OrgInfo, VSPOrg.State> {
+internal fun PassStore.checked(id: String): Pair<OrgInfo, VSPOrg.State> {
     val org = orgs.value.firstOrNull { it.id == id && it.isActive } ?: throw PassStore.UserException("You don't have access to this organisation.")
     val state = loadOrgPins()[id]?.state
     if (org.problem != null || state == null) {

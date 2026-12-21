@@ -33,7 +33,7 @@ enum class GrantStatus { OWNER, VERIFIED, UNVERIFIED, FAILED }
 data class MemberView(val userId: String, val email: String, val role: String, val isMe: Boolean, val addedByEmail: String?,
                       /** null while their keys couldn't be fetched. */ val person: Person?, val grant: GrantStatus)
 
-data class VaultMembers(val members: List<MemberView>, val invites: List<RemoteInvite>)
+data class VaultMembers(val members: List<MemberView>, val invites: List<RemoteInvite>, val teams: List<VaultTeamView> = emptyList())
 
 object Sharing {
     val roles = listOf("viewer", "editor", "admin")
@@ -140,7 +140,12 @@ suspend fun PassStore.membersOf(vault: VaultInfo): VaultMembers {
         }
         MemberView(m.user_id, m.email, m.role, m.user_id == account?.user_id, if (m.role == "owner") null else emails[m.added_by], person, grant)
     }
-    return VaultMembers(members, result.invites)
+    val teams = result.teams.map { t ->
+        val signer = runCatching { keysOf(t.added_by) }.getOrNull()
+        VaultTeamView(t.team_id, t.name, t.role, signer?.email, if (signer == null) GrantStatus.UNVERIFIED else VaultKeys.checkTeamGrant(
+            t.grant_signature, signer.keys, t.added_by, t.team_id, t.team_epoch, t.role, vault.id, vault.orgId, vault.key, vault.epoch))
+    }
+    return VaultMembers(members, result.invites, teams)
 }
 
 /**
@@ -152,16 +157,17 @@ suspend fun PassStore.share(vault: VaultInfo, person: Person, role: String, keyC
     val me = account?.user_id ?: throw PassStore.UserException("Unlock first.")
     if (!vault.canShare) throw PassStore.UserException("Only the vault's owner and admins can share it.")
     // Inside an organisation the signed record says which keys are theirs; outside, this device's memory does
-    val wrapped = if (vault.orgId != null) {
-        checkInLog(person, vault.orgId)
-        VSPOrg.wrap(vault.key, person.keys.xwing, Orgs.vaultBinding(vault.id, vault.epoch, person.id, person.keyVersion))
-    } else {
-        if (person.keyStatus == Person.KeyStatus.CHANGED && !keyChecked) throw PassStore.UserException("Their key changed. Compare fingerprints before sharing.")
-        VSP.wrapVaultKey(vault.key, person.keys, vault.id, person.id)
+    if (vault.orgId != null) checkInLog(person, vault.orgId)
+    else if (person.keyStatus == Person.KeyStatus.CHANGED && !keyChecked) {
+        throw PassStore.UserException("Their key changed. Compare fingerprints before sharing.")
     }
-    val signature = VSP.sign(keys, Sharing.grantMessage(vault.id, vault.epoch, person.id, person.keyVersion, role, vault.key, me, vault.orgId))
     try {
-        api.addMember(vault.id, person.id, role, wrapped, signature)
+        withKey(vault.id) { v ->
+            val wrapped = if (v.orgId == null && v.epoch == 1) VSP.wrapVaultKey(v.key, person.keys, v.id, person.id)
+                else VSPOrg.wrap(v.key, person.keys.xwing, Orgs.vaultBinding(v.id, v.epoch, person.id, person.keyVersion))
+            val signature = VSP.sign(keys, Sharing.grantMessage(v.id, v.epoch, person.id, person.keyVersion, role, v.key, me, v.orgId))
+            api.addMember(v.id, person.id, role, wrapped, signature, v.epoch)
+        }
     } catch (e: ApiClient.ApiException) {
         if (e.code == "exists") throw PassStore.UserException("${person.email} already has access.")
         throw e
@@ -174,7 +180,10 @@ suspend fun PassStore.changeRole(vault: VaultInfo, member: MemberView, role: Str
     val keys = privateKeys ?: throw PassStore.UserException("Unlock first.")
     val me = account?.user_id ?: throw PassStore.UserException("Unlock first.")
     val person = member.person ?: keysOf(member.userId)
-    api.updateMember(vault.id, member.userId, role, VSP.sign(keys, Sharing.grantMessage(vault.id, vault.epoch, person.id, person.keyVersion, role, vault.key, me, vault.orgId)))
+    withKey(vault.id) { v ->
+        val message = Sharing.grantMessage(v.id, v.epoch, person.id, person.keyVersion, role, v.key, me, v.orgId)
+        api.updateMember(v.id, member.userId, role, VSP.sign(keys, message), v.epoch)
+    }
     sync()
 }
 
@@ -215,6 +224,8 @@ suspend fun PassStore.myGrant(vault: VaultInfo): Pair<Person?, GrantStatus> {
     val addedBy = vault.addedBy ?: return null to GrantStatus.UNVERIFIED
     val me = account?.user_id ?: return null to GrantStatus.UNVERIFIED
     val by = runCatching { keysOf(addedBy) }.getOrNull() ?: return null to GrantStatus.UNVERIFIED
-    return by to Sharing.checkGrant(grantSignature(vault.id), by.keys, vault.key, vault.id, vault.epoch, me, vault.role, addedBy,
+    val remote = remoteVault(vault.id)
+    if (remote?.wrapped_key == null) remote?.teams?.firstOrNull()?.let { return by to teamGrant(vault, it, by.keys) }
+    return by to Sharing.checkGrant(remote?.grant_signature, by.keys, vault.key, vault.id, vault.epoch, me, remote?.role ?: vault.role, addedBy,
         account?.key_version ?: 1, vault.orgId)
 }

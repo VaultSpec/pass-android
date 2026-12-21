@@ -14,10 +14,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -49,9 +53,11 @@ import com.vaultspec.pass.data.OrgPerson
 import com.vaultspec.pass.data.PassStore
 import com.vaultspec.pass.data.Person
 import com.vaultspec.pass.data.RemoteInvite
+import com.vaultspec.pass.data.RemoteTeam
 import com.vaultspec.pass.data.Sharing
 import com.vaultspec.pass.data.VaultInfo
 import com.vaultspec.pass.data.VaultMembers
+import com.vaultspec.pass.data.VaultTeamView
 import com.vaultspec.pass.data.cancel
 import com.vaultspec.pass.data.changeRole
 import com.vaultspec.pass.data.colleagues
@@ -63,8 +69,11 @@ import com.vaultspec.pass.data.membersOf
 import com.vaultspec.pass.data.myFingerprint
 import com.vaultspec.pass.data.myGrant
 import com.vaultspec.pass.data.remove
+import com.vaultspec.pass.data.removeTeam
 import com.vaultspec.pass.data.share
 import com.vaultspec.pass.data.shareWithColleague
+import com.vaultspec.pass.data.shareWithTeam
+import com.vaultspec.pass.data.teamsFor
 import kotlinx.coroutines.launch
 
 /*
@@ -75,19 +84,23 @@ import kotlinx.coroutines.launch
 private sealed interface Step {
     data object List : Step
     data object Add : Step
+    data object AddTeam : Step
     data class Confirm(val person: Person, val role: String) : Step
 }
 
 @Composable
-fun SharingSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Unit) {
+fun SharingSheet(store: PassStore, opened: VaultInfo, onDismiss: () -> Unit) {
     var step by remember { mutableStateOf<Step>(Step.List) }
     val vaults by store.vaults.collectAsState()
+    // Its key can change while this is open, so always the current one
+    val vault = vaults.firstOrNull { it.id == opened.id } ?: opened
     // Removed from the vault meanwhile (another device, or an admin)
     LaunchedEffect(vaults) { if (vaults.none { it.id == vault.id }) onDismiss() }
     when (val s = step) {
-        Step.List -> MembersSheet(store, vault, onDismiss, onAdd = { step = Step.Add }, onConfirm = { p, r -> step = Step.Confirm(p, r) })
+        Step.List -> MembersSheet(store, vault, onDismiss, onAdd = { step = Step.Add }, onAddTeam = { step = Step.AddTeam }, onConfirm = { p, r -> step = Step.Confirm(p, r) })
         Step.Add -> if (vault.orgId != null) AddColleagueSheet(store, vault, onBack = { step = Step.List })
                     else AddPersonSheet(store, vault, onBack = { step = Step.List }, onFound = { p, r -> step = Step.Confirm(p, r) })
+        Step.AddTeam -> AddTeamSheet(store, vault, onBack = { step = Step.List })
         is Step.Confirm -> ConfirmPersonSheet(store, vault, s.person, s.role, onBack = { step = Step.List })
     }
 }
@@ -111,13 +124,15 @@ private fun RoleChoice(role: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Unit, onAdd: () -> Unit, onConfirm: (Person, String) -> Unit) {
+private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Unit, onAdd: () -> Unit, onAddTeam: () -> Unit,
+                         onConfirm: (Person, String) -> Unit) {
     val orgs by store.orgs.collectAsState()
     var data by remember { mutableStateOf<VaultMembers?>(null) }
     var mine by remember { mutableStateOf<Pair<Person?, GrantStatus>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<MemberView?>(null) }
+    var removingTeam by remember { mutableStateOf<VaultTeamView?>(null) }
     var removed by remember { mutableStateOf<String?>(null) }
     var leaving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -128,14 +143,15 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
         busy = id
         scope.launch { runCatching { action() }.onFailure { error = it.message }; busy = null }
     }
-    LaunchedEffect(vault.id) { load() }
-    LaunchedEffect(vault.id) { if (!vault.isOwner) mine = store.myGrant(vault) }
+    LaunchedEffect(vault.id, vault.epoch) { load() }
+    LaunchedEffect(vault.id, vault.epoch) { if (!vault.isOwner) mine = store.myGrant(vault) }
 
     PassSheet(onDismiss, "Sharing", "${vault.name} · ${if (vault.isOwner) "you're the owner" else "you're “${Sharing.roleName(vault.role)}”"}") {
         Column(Modifier.padding(horizontal = Space.xl, vertical = Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
             orgs.firstOrNull { it.id == vault.orgId }?.let {
                 Text("Belongs to ${it.name}. Its owners can open it.", style = MaterialTheme.typography.bodyMedium, color = p.muted)
             }
+            if (!vault.isDirect) Text("Through ${vault.through.joinToString(" and ")}.", style = MaterialTheme.typography.bodyMedium, color = p.muted)
             if (vault.role == "viewer") Text("You can view and copy, not change anything.", style = MaterialTheme.typography.bodyMedium, color = p.muted)
             mine?.let { (by, status) ->
                 if (by != null && by.fingerprint != store.myFingerprint) {
@@ -146,6 +162,9 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
                                 "\nTheir fingerprint: ${by.fingerprint}")
                 }
             }
+            val problem = vault.keyProblem
+            if (problem != null) Notice("This vault still needs a new key. $problem", Icons.Outlined.Key, Warning)
+            else if (vault.needsNewKey) Notice("Someone lost access, so this vault is getting a new key. Keep Pass open for a moment.", Icons.Outlined.Key)
             removed?.let {
                 Notice("$it no longer has access. Change the passwords in this vault that they knew, starting with the most important.",
                        Icons.Rounded.GppMaybe, Warning)
@@ -166,6 +185,20 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
                 if (vault.canShare) {
                     RowDivider(inset = 0.dp)
                     AddRow("Add a Person", Icons.Rounded.PersonAdd, onAdd)
+                }
+            }
+
+            val teams = data?.teams.orEmpty()
+            if (vault.orgId != null && (vault.canShare || teams.isNotEmpty())) RowGroup(title = "Teams") {
+                teams.forEachIndexed { i, t ->
+                    if (i > 0) RowDivider()
+                    TeamRow(vault, t, busy == t.id,
+                            onRole = { role -> run(t.id) { store.shareWithTeam(vault, t.id, role); load() } },
+                            onRemove = { removingTeam = t })
+                }
+                if (vault.canShare) {
+                    if (teams.isNotEmpty()) RowDivider(inset = 0.dp)
+                    AddRow("Add a Team", Icons.Rounded.GroupAdd, onAddTeam)
                 }
             }
 
@@ -192,6 +225,13 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
                       "Remove", onConfirm = { run(m.userId) { store.remove(m, vault); removed = m.email; load() } },
                       onDismiss = { removing = null })
     }
+    removingTeam?.let { t ->
+        ConfirmDialog("Remove ${t.name}?",
+                      "Its people lose “${vault.name}” the next time they sync, unless it's shared with them another way. " +
+                          "They may have copied passwords they could see, so change the ones that matter.",
+                      "Remove", onConfirm = { run(t.id) { store.removeTeam(t.id, vault); removed = t.name; load() } },
+                      onDismiss = { removingTeam = null })
+    }
     if (leaving) {
         ConfirmDialog("Leave “${vault.name}”?",
                       "It's removed from all your devices. To get it back, someone who manages it has to share it with you again.",
@@ -203,21 +243,11 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
 private fun MemberRow(vault: VaultInfo, m: MemberView, busy: Boolean, onRole: (String) -> Unit, onRemove: () -> Unit) {
     val p = Palette
     val manageable = vault.canShare && !m.isMe && m.role != "owner"
-    var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.md)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (m.isMe) "${m.email} (you)" else m.email, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val by = m.addedByEmail?.let { " by $it" }.orEmpty()
-            when (m.grant) {
-                GrantStatus.OWNER -> {}
-                GrantStatus.VERIFIED -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Verified, null, tint = p.accent, modifier = Modifier.size(14.dp))
-                    Text("Added$by · signed", style = MaterialTheme.typography.bodySmall, color = p.muted)
-                }
-                GrantStatus.FAILED -> Text("Added$by · signature doesn't match", style = MaterialTheme.typography.bodySmall, color = Danger)
-                GrantStatus.UNVERIFIED -> Text("Added$by · not signed", style = MaterialTheme.typography.bodySmall, color = p.muted)
-            }
+            GrantLine(m.grant, m.addedByEmail)
             if (m.person?.keyStatus == Person.KeyStatus.CHANGED) {
                 Text("Key changed since you last shared with them", style = MaterialTheme.typography.bodySmall, color = Warning)
             }
@@ -225,16 +255,47 @@ private fun MemberRow(vault: VaultInfo, m: MemberView, busy: Boolean, onRole: (S
                 Text(m.person.fingerprint, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = p.muted)
             }
         }
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = p.muted)
-        else if (manageable) Box {
-            CompactButton(Sharing.roleName(m.role), { menu = true })
-            DropdownMenu(menu, { menu = false }) {
-                Sharing.roles.forEach { role ->
-                    DropdownMenuItem({ Text(Sharing.roleName(role)) }, onClick = { menu = false; if (role != m.role) onRole(role) })
-                }
-                DropdownMenuItem({ Text("Remove…", color = Danger) }, onClick = { menu = false; onRemove() })
-            }
-        } else Tag(Sharing.roleName(m.role))
+        RoleMenu(m.role, manageable, busy, onRole, onRemove)
+    }
+}
+
+@Composable
+private fun GrantLine(grant: GrantStatus, email: String?) {
+    val p = Palette
+    val by = email?.let { " by $it" }.orEmpty()
+    when (grant) {
+        GrantStatus.OWNER -> {}
+        GrantStatus.VERIFIED -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Rounded.Verified, null, tint = p.accent, modifier = Modifier.size(14.dp))
+            Text("Added$by · signed", style = MaterialTheme.typography.bodySmall, color = p.muted)
+        }
+        GrantStatus.FAILED -> Text("Added$by · signature doesn't match", style = MaterialTheme.typography.bodySmall, color = Danger)
+        GrantStatus.UNVERIFIED -> Text("Added$by · not signed", style = MaterialTheme.typography.bodySmall, color = p.muted)
+    }
+}
+
+@Composable
+private fun RoleMenu(role: String, manageable: Boolean, busy: Boolean, onRole: (String) -> Unit, onRemove: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.muted)
+    else if (manageable) Box {
+        CompactButton(Sharing.roleName(role), { menu = true })
+        DropdownMenu(menu, { menu = false }) {
+            Sharing.roles.forEach { r -> DropdownMenuItem({ Text(Sharing.roleName(r)) }, onClick = { menu = false; if (r != role) onRole(r) }) }
+            DropdownMenuItem({ Text("Remove…", color = Danger) }, onClick = { menu = false; onRemove() })
+        }
+    } else Tag(Sharing.roleName(role))
+}
+
+@Composable
+private fun TeamRow(vault: VaultInfo, t: VaultTeamView, busy: Boolean, onRole: (String) -> Unit, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(t.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            GrantLine(t.grant, t.addedByEmail)
+        }
+        RoleMenu(t.role, vault.canShare, busy, onRole, onRemove)
     }
 }
 
@@ -292,6 +353,49 @@ private fun AddColleagueSheet(store: PassStore, vault: VaultInfo, onBack: () -> 
                 working = true; error = null
                 scope.launch {
                     runCatching { store.shareWithColleague(vault, id, role) }.onSuccess { onBack() }.onFailure { error = it.message }
+                    working = false
+                }
+            }, working = working, enabled = chosen != null)
+        }
+    }
+}
+
+/** Everyone in the team, now and later, can open the vault. */
+@Composable
+private fun AddTeamSheet(store: PassStore, vault: VaultInfo, onBack: () -> Unit) {
+    var teams by remember { mutableStateOf<List<RemoteTeam>?>(null) }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var role by remember { mutableStateOf("editor") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(vault.id) { runCatching { store.teamsFor(vault) }.onSuccess { teams = it }.onFailure { error = it.message } }
+
+    PassSheet(onBack, "Add a team", "Everyone in the team can open “${vault.name}”, and so can people who join it later.") {
+        Column(Modifier.padding(horizontal = Space.xl, vertical = Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+            val found = teams
+            if (found == null) {
+                if (error == null) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Palette.muted)
+            } else if (found.isEmpty()) Notice("There are no other teams to add. Owners and admins make them in the admin panel on the web.")
+            else RowGroup(title = "Team") {
+                found.forEachIndexed { i, team ->
+                    if (i > 0) RowDivider()
+                    Row(Modifier.fillMaxWidth().selectable(chosen == team.id, role = Role.RadioButton) { chosen = team.id }
+                            .padding(Space.lg), verticalAlignment = Alignment.CenterVertically) {
+                        Text(team.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        val on = chosen == team.id
+                        Icon(if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
+                             tint = if (on) Palette.accent else Palette.muted, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+            RoleChoice(role) { role = it }
+            ErrorText(error)
+            PrimaryButton("Share", {
+                val id = chosen ?: return@PrimaryButton
+                working = true; error = null
+                scope.launch {
+                    runCatching { store.shareWithTeam(vault, id, role) }.onSuccess { onBack() }.onFailure { error = it.message }
                     working = false
                 }
             }, working = working, enabled = chosen != null)

@@ -2,6 +2,7 @@ package com.vaultspec.pass.net
 
 import com.vaultspec.pass.BuildConfig
 import com.vaultspec.pass.crypto.VSP
+import com.vaultspec.pass.crypto.VSPOrg
 import com.vaultspec.pass.data.AttachmentDownload
 import com.vaultspec.pass.data.AttachmentUpload
 import com.vaultspec.pass.data.CloudSignIn
@@ -19,6 +20,10 @@ import com.vaultspec.pass.data.StorageUsage
 import com.vaultspec.pass.data.SyncResult
 import com.vaultspec.pass.data.Tokens
 import com.vaultspec.pass.data.UserKeys
+import com.vaultspec.pass.data.TeamVaultKey
+import com.vaultspec.pass.data.RemoteTeam
+import com.vaultspec.pass.data.TeamKeyChange
+import com.vaultspec.pass.data.VaultKeyChange
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +66,8 @@ class ApiClient(
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
     /** Files go straight to and from the storage bucket, which can take a while on a phone connection. */
     private val files = http.newBuilder().callTimeout(5, TimeUnit.MINUTES).readTimeout(60, TimeUnit.SECONDS).build()
-    private val json = VSP.json
+    /** Fields without a value are left out: servers refuse ones they don't know. */
+    private val json = Json(VSP.json) { explicitNulls = false }
     private val refreshLock = Mutex()
     private var accessToken: String? = null
     @Volatile var refreshToken: String? = null
@@ -203,7 +209,19 @@ class ApiClient(
 
     // ─── Vaults ──────────────────────────────────────────────────────────────
 
-    suspend fun sync(since: Long): SyncResult = decode(serializer(), authorized("GET", "/sync?since=$since", null))
+    /** Everything since [since], a page at a time: a large vault never has to fit in one answer. app=3: opens team vaults. */
+    suspend fun sync(since: Long): SyncResult {
+        val path = "/sync?since=$since&page=1000&app=3"
+        val first: SyncResult = decode(serializer(), authorized("GET", path, null))
+        val items = first.items.toMutableList()
+        var next = first.next
+        while (next != null) {
+            val more: SyncResult = decode(serializer(), authorized("GET", "$path&cursor=${java.net.URLEncoder.encode(next, "UTF-8")}", null))
+            items += more.items
+            next = more.next
+        }
+        return first.copy(items = items, next = null)
+    }
 
     @Serializable private data class CreateVault(
         val id: String, val metadata: VSP.Envelope, val wrapped_key: VSP.WrappedKey, val org_id: String? = null, val kind: String? = null,
@@ -216,9 +234,9 @@ class ApiClient(
             CreateVault(id, metadata, wrappedKey, org?.org_id, org?.kind, org?.grant_signature, org?.recovery_key)))
     }
 
-    @Serializable private data class PutItem(val data: VSP.Envelope, val expected_version: Int, val key_epoch: Int)
+    @Serializable private data class PutItem(val data: VSPOrg.SealedItem, val expected_version: Int, val key_epoch: Int)
 
-    suspend fun putItem(vault: String, item: String, data: VSP.Envelope, expectedVersion: Int, keyEpoch: Int = 1): RemoteItem =
+    suspend fun putItem(vault: String, item: String, data: VSPOrg.SealedItem, expectedVersion: Int, keyEpoch: Int = 1): RemoteItem =
         decode(serializer(), authorized("PUT", "/vaults/$vault/items/$item",
             json.encodeToString(PutItem.serializer(), PutItem(data, expectedVersion, keyEpoch))))
 
@@ -226,10 +244,17 @@ class ApiClient(
         authorized("DELETE", "/vaults/$vault/items/$item?expected_version=$expectedVersion", null)
     }
 
-    @Serializable private data class UpdateVault(val metadata: VSP.Envelope)
+    @Serializable private data class UpdateVault(val metadata: VSP.Envelope, val key_epoch: Int? = null)
 
-    suspend fun updateVault(id: String, metadata: VSP.Envelope) {
-        authorized("PATCH", "/vaults/$id", json.encodeToString(UpdateVault.serializer(), UpdateVault(metadata)))
+    /** Servers from before key changes don't know key_epoch, so it's sent only once a key has changed. */
+    private fun sent(epoch: Int) = epoch.takeIf { it > 1 }
+
+    suspend fun updateVault(id: String, metadata: VSP.Envelope, keyEpoch: Int = 1) {
+        authorized("PATCH", "/vaults/$id", json.encodeToString(UpdateVault.serializer(), UpdateVault(metadata, sent(keyEpoch))))
+    }
+
+    suspend fun changeVaultKey(vault: String, body: VaultKeyChange) {
+        authorized("POST", "/vaults/$vault/rotate-key", json.encodeToString(VaultKeyChange.serializer(), body))
     }
 
     suspend fun deleteVault(id: String) {
@@ -237,11 +262,11 @@ class ApiClient(
     }
 
     @Serializable private data class MoveItem(
-        val expected_version: Int, val to_vault_id: String, val to_item_id: String, val data: VSP.Envelope, val to_key_epoch: Int,
+        val expected_version: Int, val to_vault_id: String, val to_item_id: String, val data: VSPOrg.SealedItem, val to_key_epoch: Int,
     )
 
     /** Moves an item to another vault: deleted here, created there as [toItem] (sealed for that vault). */
-    suspend fun moveItem(vault: String, item: String, expectedVersion: Int, toVault: String, toItem: String, data: VSP.Envelope,
+    suspend fun moveItem(vault: String, item: String, expectedVersion: Int, toVault: String, toItem: String, data: VSPOrg.SealedItem,
                          toKeyEpoch: Int = 1): RemoteItem =
         decode(serializer(), authorized("POST", "/vaults/$vault/items/$item/move",
             json.encodeToString(MoveItem.serializer(), MoveItem(expectedVersion, toVault, toItem, data, toKeyEpoch))))
@@ -249,8 +274,9 @@ class ApiClient(
     // ─── Sharing (api.md "Sharing") ──────────────────────────────────────────
 
     @Serializable private data class Lookup(val email: String)
-    @Serializable private data class AddMember(val user_id: String, val role: String, val wrapped_key: VSP.WrappedKey, val grant_signature: VSP.Signature)
-    @Serializable private data class UpdateMember(val role: String, val grant_signature: VSP.Signature)
+    @Serializable private data class AddMember(val user_id: String, val role: String, val wrapped_key: VSP.WrappedKey, val grant_signature: VSP.Signature,
+                                                val key_epoch: Int? = null)
+    @Serializable private data class UpdateMember(val role: String, val grant_signature: VSP.Signature, val key_epoch: Int? = null)
     @Serializable private data class Invite(val email: String, val role: String)
 
     suspend fun lookup(email: String): UserKeys =
@@ -260,12 +286,12 @@ class ApiClient(
 
     suspend fun members(vault: String): Members = decode(serializer(), authorized("GET", "/vaults/$vault/members", null))
 
-    suspend fun addMember(vault: String, user: String, role: String, wrappedKey: VSP.WrappedKey, grantSignature: VSP.Signature) {
-        authorized("POST", "/vaults/$vault/members", json.encodeToString(AddMember.serializer(), AddMember(user, role, wrappedKey, grantSignature)))
+    suspend fun addMember(vault: String, user: String, role: String, wrappedKey: VSP.WrappedKey, grantSignature: VSP.Signature, keyEpoch: Int = 1) {
+        authorized("POST", "/vaults/$vault/members", json.encodeToString(AddMember.serializer(), AddMember(user, role, wrappedKey, grantSignature, sent(keyEpoch))))
     }
 
-    suspend fun updateMember(vault: String, user: String, role: String, grantSignature: VSP.Signature) {
-        authorized("PATCH", "/vaults/$vault/members/$user", json.encodeToString(UpdateMember.serializer(), UpdateMember(role, grantSignature)))
+    suspend fun updateMember(vault: String, user: String, role: String, grantSignature: VSP.Signature, keyEpoch: Int = 1) {
+        authorized("PATCH", "/vaults/$vault/members/$user", json.encodeToString(UpdateMember.serializer(), UpdateMember(role, grantSignature, sent(keyEpoch))))
     }
 
     suspend fun removeMember(vault: String, user: String) {
@@ -290,6 +316,26 @@ class ApiClient(
     suspend fun orgLog(org: String, after: Int): OrgLog = decode(serializer(), authorized("GET", "/orgs/$org/log?after=$after", null))
 
     suspend fun orgPeople(org: String): List<OrgPerson> = decode(ListSerializer(OrgPerson.serializer()), authorized("GET", "/orgs/$org/people", null))
+
+    // ─── Teams (api.md "Teams") ──────────────────────────────────────────────
+
+    @Serializable private data class ShareWithTeam(val role: String, val wrapped_key: VSP.WrappedKey, val team_epoch: Int,
+                                                   val grant_signature: VSP.Signature, val key_epoch: Int)
+
+    suspend fun orgTeams(org: String): List<RemoteTeam> = decode(ListSerializer(RemoteTeam.serializer()), authorized("GET", "/orgs/$org/teams", null))
+
+    suspend fun changeTeamKey(org: String, team: String, body: TeamKeyChange) {
+        authorized("POST", "/orgs/$org/teams/$team/rotate-key", json.encodeToString(TeamKeyChange.serializer(), body))
+    }
+
+    suspend fun shareWithTeam(vault: String, team: String, role: String, key: TeamVaultKey, keyEpoch: Int) {
+        authorized("PUT", "/vaults/$vault/teams/$team", json.encodeToString(ShareWithTeam.serializer(),
+            ShareWithTeam(role, key.wrapped_key, key.team_epoch, key.grant_signature, keyEpoch)))
+    }
+
+    suspend fun unshareWithTeam(vault: String, team: String) {
+        authorized("DELETE", "/vaults/$vault/teams/$team", null)
+    }
 
     // ─── Attachments ─────────────────────────────────────────────────────────
 

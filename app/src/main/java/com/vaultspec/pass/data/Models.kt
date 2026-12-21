@@ -59,7 +59,51 @@ data class RemoteVault(
     /** Set for an organisation's vault; [kind] is then "shared" or "private". */
     val org_id: String? = null,
     val kind: String? = null,
+    /** Someone lost access and you can change its key (api.md "Changing a vault's key"). */
+    val needs_new_key: Boolean = false,
+    /** Your teams that can open it. With no [wrapped_key] of your own, that's the only way in. */
+    val teams: List<TeamRoute> = emptyList(),
 )
+
+@Serializable
+data class TeamRoute(val team_id: String, val team_epoch: Int, val role: String, val wrapped_key: VSP.WrappedKey, val added_by: String,
+                     val grant_signature: VSP.Signature? = null)
+
+/** A team you're in. [keys]: each version of its key still in use, wrapped for you. */
+@Serializable
+data class MyTeam(val id: String, val name: String, val role: String, val epoch: Int, val keys: Map<String, VSP.WrappedKey>)
+
+@Serializable
+data class RemoteTeam(val id: String, val name: String, val epoch: Int, val public: Map<String, String>, val members: List<Member>) {
+    @Serializable
+    data class Member(val user_id: String, val email: String, val role: String)
+}
+
+/** A team a vault is shared with. */
+@Serializable
+data class RemoteVaultTeam(val team_id: String, val name: String, val role: String, val team_epoch: Int, val added_by: String,
+                           val grant_signature: VSP.Signature? = null)
+
+@Serializable
+data class TeamVaultKey(val wrapped_key: VSP.WrappedKey, val team_epoch: Int, val grant_signature: VSP.Signature)
+
+/** Everything that used a vault's key, under a new one. */
+@Serializable
+data class VaultKeyChange(val from_epoch: Int, val metadata: VSP.Envelope, val members: Map<String, Member>, val teams: Map<String, TeamVaultKey>,
+                          val recovery_key: OrgRecoveryKey?, val items: Map<String, Item>) {
+    @Serializable
+    data class Member(val wrapped_key: VSP.WrappedKey, val key_version: Int, val grant_signature: VSP.Signature)
+    @Serializable
+    data class Item(val version: Int, val k: VSPOrg.ItemKey? = null, val data: VSPOrg.SealedItem? = null)
+}
+
+@Serializable
+data class TeamKeyChange(val entry: VSPOrg.Entry, val public: String, val recovery: Recovery, val members: Map<String, Member>) {
+    @Serializable
+    data class Recovery(val wrapped: VSP.WrappedKey, val epoch: Int)
+    @Serializable
+    data class Member(val wrapped: VSP.WrappedKey, val key_version: Int)
+}
 
 @Serializable
 data class RemoteItem(
@@ -102,18 +146,24 @@ data class RemoteInvite(
 )
 
 @Serializable
-data class Members(val members: List<RemoteMember>, val invites: List<RemoteInvite> = emptyList())
+data class Members(val members: List<RemoteMember>, val invites: List<RemoteInvite> = emptyList(), val teams: List<RemoteVaultTeam> = emptyList())
 
 @Serializable
 data class SyncResult(val revision: Long, val full: Boolean, val vaults: List<RemoteVault>, val items: List<RemoteItem>,
                       /** Every organisation you're in, each time (api.md "Organisations"); missing from older servers. */
-                      val orgs: List<RemoteOrg> = emptyList())
+                      val orgs: List<RemoteOrg> = emptyList(),
+                      /** Everyone's apps can read version 2 items, so personal vaults use them too. */
+                      val personal_key_changes: Boolean = false,
+                      /** Where the next page of items starts; null on the last. */
+                      val next: String? = null)
 
 /** [role]: owner, admin, billing, auditor or member. [status]: waiting, active, suspended or removed. */
 @Serializable
 data class RemoteOrg(
     val id: String, val name: String, val logo: String? = null, val domains: List<String> = emptyList(), val role: String, val status: String,
     val log_seq: Int, val log_head: String, val recovery_epoch: Int, val recovery_public: String? = null, val frozen: Boolean = false,
+    /** The teams you're in. */
+    val teams: List<MyTeam> = emptyList(),
 )
 
 /** An invitation to you. [log_hash]: the hash of the organisation's first log entry. */
@@ -151,20 +201,28 @@ data class VaultInfo(
     val isPrivateWork: Boolean = false,
     /** Personal vaults: the owner. Work vaults: its admins who are also the organisation's owners or admins. */
     val canDelete: Boolean = false,
+    /** Names of the teams you can open it through. */
+    val through: List<String> = emptyList(),
+    /** Shared with you yourself, not only through a team. */
+    val isDirect: Boolean = true,
+    /** Someone lost access, so this app changes its key after the next sync; [keyProblem] says why it couldn't. */
+    val needsNewKey: Boolean = false,
+    val keyProblem: String? = null,
 ) {
     val canEdit get() = role in setOf("editor", "admin", "owner")
     val canRename get() = role in setOf("admin", "owner")
     /** Admins and the owner add, change and remove members. */
     val canShare get() = canRename && !isPrivateWork
     val isOwner get() = role == "owner"
-    val canLeave get() = !isOwner && !isPrivateWork
+    val canLeave get() = !isOwner && !isPrivateWork && isDirect && through.isEmpty()
     /** Your role, as the vault lists say it. */
     val roleLabel get() = if (isPrivateWork) "Private to you at work" else when (role) {
         "owner" -> "Yours"; "admin" -> "Shared · admin"; "editor" -> "Shared · can edit"; else -> "Shared · view only"
     }
     override fun equals(other: Any?) = other is VaultInfo && id == other.id && name == other.name && role == other.role &&
         icon == other.icon && epoch == other.epoch && invitesReady == other.invitesReady &&
-        orgId == other.orgId && isPrivateWork == other.isPrivateWork && canDelete == other.canDelete
+        orgId == other.orgId && isPrivateWork == other.isPrivateWork && canDelete == other.canDelete &&
+        through == other.through && isDirect == other.isDirect && needsNewKey == other.needsNewKey && keyProblem == other.keyProblem
     override fun hashCode() = id.hashCode()
 }
 
