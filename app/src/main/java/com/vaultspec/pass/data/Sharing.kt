@@ -62,8 +62,9 @@ object Sharing {
         return Person(found.user_id, found.email, keys, found.key_version, hash, status)
     }
 
-    fun grantMessage(vault: String, epoch: Int, recipient: String, recipientEpoch: Int, role: String, vaultKey: ByteArray, signer: String) =
-        VSPOrg.grantMessage(null, VSPOrg.Binding(VSPOrg.KeyType.VAULT, vault, epoch, VSPOrg.RecipientKind.USER, recipient, recipientEpoch),
+    fun grantMessage(vault: String, epoch: Int, recipient: String, recipientEpoch: Int, role: String, vaultKey: ByteArray, signer: String,
+                     org: String? = null) =
+        VSPOrg.grantMessage(org, VSPOrg.Binding(VSPOrg.KeyType.VAULT, vault, epoch, VSPOrg.RecipientKind.USER, recipient, recipientEpoch),
             role, vaultKey, signer)
 
     /**
@@ -71,11 +72,11 @@ object Sharing {
      * so every version up to the current one is tried, newest first. No signature is "unverified", never an error.
      */
     fun checkGrant(signature: VSP.Signature?, signer: VSP.PublicKeys, vaultKey: ByteArray, vault: String, epoch: Int,
-                   recipient: String, role: String, signerId: String, recipientKeyVersion: Int): GrantStatus {
+                   recipient: String, role: String, signerId: String, recipientKeyVersion: Int, org: String? = null): GrantStatus {
         if (role == "owner") return GrantStatus.OWNER
         if (signature == null || role !in roles) return GrantStatus.UNVERIFIED
         for (version in maxOf(1, recipientKeyVersion) downTo 1) {
-            val message = runCatching { grantMessage(vault, epoch, recipient, version, role, vaultKey, signerId) }.getOrNull() ?: continue
+            val message = runCatching { grantMessage(vault, epoch, recipient, version, role, vaultKey, signerId, org) }.getOrNull() ?: continue
             if (VSP.verify(signer, message, signature)) return GrantStatus.VERIFIED
         }
         return GrantStatus.FAILED
@@ -111,7 +112,7 @@ fun PassStore.trust(person: Person) {
     prefs.edit().putString("pins.$user", VSP.json.encodeToString(VSP.Envelope.serializer(), sealed)).apply()
 }
 
-private suspend fun PassStore.keysOf(userId: String): Person =
+internal suspend fun PassStore.keysOf(userId: String): Person =
     fetchedKeys[userId] ?: Sharing.person(api.userKeys(userId), loadPins()).also { fetchedKeys[userId] = it }
 
 /** Your own fingerprint, to read out when someone compares. */
@@ -135,7 +136,7 @@ suspend fun PassStore.membersOf(vault: VaultInfo): VaultMembers {
             val signer = runCatching { keysOf(m.added_by) }.getOrNull()
             if (person == null || signer == null) GrantStatus.UNVERIFIED
             else Sharing.checkGrant(m.grant_signature, signer.keys, vault.key, vault.id, vault.epoch, m.user_id, m.role, m.added_by,
-                person.keyVersion)
+                person.keyVersion, vault.orgId)
         }
         MemberView(m.user_id, m.email, m.role, m.user_id == account?.user_id, if (m.role == "owner") null else emails[m.added_by], person, grant)
     }
@@ -150,9 +151,15 @@ suspend fun PassStore.share(vault: VaultInfo, person: Person, role: String, keyC
     val keys = privateKeys ?: throw PassStore.UserException("Unlock first.")
     val me = account?.user_id ?: throw PassStore.UserException("Unlock first.")
     if (!vault.canShare) throw PassStore.UserException("Only the vault's owner and admins can share it.")
-    if (person.keyStatus == Person.KeyStatus.CHANGED && !keyChecked) throw PassStore.UserException("Their key changed. Compare fingerprints before sharing.")
-    val wrapped = VSP.wrapVaultKey(vault.key, person.keys, vault.id, person.id)
-    val signature = VSP.sign(keys, Sharing.grantMessage(vault.id, vault.epoch, person.id, person.keyVersion, role, vault.key, me))
+    // Inside an organisation the signed record says which keys are theirs; outside, this device's memory does
+    val wrapped = if (vault.orgId != null) {
+        checkInLog(person, vault.orgId)
+        VSPOrg.wrap(vault.key, person.keys.xwing, Orgs.vaultBinding(vault.id, vault.epoch, person.id, person.keyVersion))
+    } else {
+        if (person.keyStatus == Person.KeyStatus.CHANGED && !keyChecked) throw PassStore.UserException("Their key changed. Compare fingerprints before sharing.")
+        VSP.wrapVaultKey(vault.key, person.keys, vault.id, person.id)
+    }
+    val signature = VSP.sign(keys, Sharing.grantMessage(vault.id, vault.epoch, person.id, person.keyVersion, role, vault.key, me, vault.orgId))
     try {
         api.addMember(vault.id, person.id, role, wrapped, signature)
     } catch (e: ApiClient.ApiException) {
@@ -167,7 +174,7 @@ suspend fun PassStore.changeRole(vault: VaultInfo, member: MemberView, role: Str
     val keys = privateKeys ?: throw PassStore.UserException("Unlock first.")
     val me = account?.user_id ?: throw PassStore.UserException("Unlock first.")
     val person = member.person ?: keysOf(member.userId)
-    api.updateMember(vault.id, member.userId, role, VSP.sign(keys, Sharing.grantMessage(vault.id, vault.epoch, person.id, person.keyVersion, role, vault.key, me)))
+    api.updateMember(vault.id, member.userId, role, VSP.sign(keys, Sharing.grantMessage(vault.id, vault.epoch, person.id, person.keyVersion, role, vault.key, me, vault.orgId)))
     sync()
 }
 
@@ -180,6 +187,7 @@ suspend fun PassStore.remove(member: MemberView, vault: VaultInfo) {
 /** Leaves a vault someone shared with you. It's deleted from this device straight away. */
 suspend fun PassStore.leave(vault: VaultInfo) {
     val me = account?.user_id
+    if (vault.isPrivateWork) throw PassStore.UserException("Your private work vault stays with you while you're in the organisation.")
     if (vault.isOwner || me == null) throw PassStore.UserException("You own this vault. Delete it instead.")
     api.removeMember(vault.id, me)
     dropVault(vault.id)
@@ -208,5 +216,5 @@ suspend fun PassStore.myGrant(vault: VaultInfo): Pair<Person?, GrantStatus> {
     val me = account?.user_id ?: return null to GrantStatus.UNVERIFIED
     val by = runCatching { keysOf(addedBy) }.getOrNull() ?: return null to GrantStatus.UNVERIFIED
     return by to Sharing.checkGrant(grantSignature(vault.id), by.keys, vault.key, vault.id, vault.epoch, me, vault.role, addedBy,
-        account?.key_version ?: 1)
+        account?.key_version ?: 1, vault.orgId)
 }

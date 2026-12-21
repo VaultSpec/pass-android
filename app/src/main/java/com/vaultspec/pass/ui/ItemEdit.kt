@@ -102,6 +102,7 @@ import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
+import com.vaultspec.pass.data.Orgs
 import com.vaultspec.pass.data.PassStore
 import com.vaultspec.pass.data.formatBytes
 import com.vaultspec.pass.data.variables
@@ -189,6 +190,7 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
     // An imported "type: Visa" field becomes the Card Type when the card is edited
     val base = item?.payload?.promotingLegacyCardType() ?: ItemPayload.new(type)
     val vaults by store.vaults.collectAsState()
+    val orgs by store.orgs.collectAsState()
     var title by remember { mutableStateOf(base.title) }
     val values = remember {
         mutableStateMapOf<String, String>().apply {
@@ -592,12 +594,26 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                         RowDivider()
                         Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
                             Text("Save in", style = MaterialTheme.typography.labelMedium, color = colors.muted)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                                items(vaults.filter { it.canEdit }) { v ->
-                                    val on = v.id == vaultId
-                                    Text(v.name, style = MaterialTheme.typography.titleSmall, color = if (on) colors.onAccent else colors.text,
-                                         modifier = Modifier.clip(Pill).background(if (on) colors.accent else colors.raised)
-                                             .clickable { vaultId = v.id }.padding(horizontal = Space.lg, vertical = 10.dp))
+                            val groups = Orgs.groups(vaults.filter { it.canEdit }, orgs).filter { it.vaults.isNotEmpty() }
+                            groups.forEach { group ->
+                                if (groups.size > 1) Text(group.org?.let { "${it.name} · its owners can open these" } ?: group.title,
+                                                          style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                                    items(group.vaults) { v ->
+                                        val on = v.id == vaultId
+                                        Text(v.name, style = MaterialTheme.typography.titleSmall, color = if (on) colors.onAccent else colors.text,
+                                             modifier = Modifier.clip(Pill).background(if (on) colors.accent else colors.raised)
+                                                 .clickable { vaultId = v.id }.padding(horizontal = Space.lg, vertical = 10.dp))
+                                    }
+                                }
+                            }
+                            // Suggested, never moved without asking
+                            val work = if (type == ItemType.LOGIN) Orgs.workVault(orgs, vaults, urls.toList(), values["username"].orEmpty()) else null
+                            if (work != null && vaults.firstOrNull { it.id == vaultId }?.orgId != work.first.id) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                                    Text("This looks like a work login for ${work.first.name}.", style = MaterialTheme.typography.bodyMedium,
+                                         modifier = Modifier.weight(1f))
+                                    CompactButton("Use “${work.second.name}”", { vaultId = work.second.id })
                                 }
                             }
                         }

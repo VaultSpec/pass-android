@@ -70,8 +70,11 @@ import androidx.core.content.FileProvider
 import com.vaultspec.pass.crypto.VSP
 import com.vaultspec.pass.data.Attachment
 import com.vaultspec.pass.data.Item
+import com.vaultspec.pass.data.OrgInfo
+import com.vaultspec.pass.data.Orgs
 import com.vaultspec.pass.data.PassStore
 import com.vaultspec.pass.data.StorageUsage
+import com.vaultspec.pass.data.VaultGroup
 import com.vaultspec.pass.data.VaultInfo
 import com.vaultspec.pass.data.formatBytes
 import kotlinx.coroutines.Dispatchers
@@ -99,10 +102,6 @@ fun VaultBadge(vault: VaultInfo?, size: Dp = 44.dp, selected: Boolean = false) {
     }
 }
 
-private fun roleLabel(role: String) = when (role) {
-    "owner" -> "Yours"; "admin" -> "Shared · admin"; "editor" -> "Shared · can edit"; else -> "Shared · view only"
-}
-
 // ─── Switching vaults ────────────────────────────────────────────────────────
 
 /** The pill at the top of the list: which vault is showing. */
@@ -127,15 +126,20 @@ fun VaultSwitcher(store: PassStore, modifier: Modifier = Modifier, onClick: () -
 fun VaultPickerSheet(store: PassStore, items: List<Item>, onDismiss: () -> Unit, onManage: () -> Unit) {
     val vaults by store.vaults.collectAsState()
     val selected by store.selectedVault.collectAsState()
+    val orgs by store.orgs.collectAsState()
     val p = Palette
     val check = @Composable { on: Boolean -> if (on) Icon(Icons.Rounded.Check, "Selected", tint = p.text) }
     PassSheet(onDismiss, "Vaults", "Show one vault, or everything you can see.") {
         SheetRow("All Vaults", "${items.size} item${if (items.size == 1) "" else "s"}", { store.selectVault(null); onDismiss() },
                  { check(selected == null) }) { VaultBadge(null) }
-        vaults.forEach { v ->
-            val count = items.count { it.vaultId == v.id }
-            SheetRow(v.name, "${roleLabel(v.role)} · $count item${if (count == 1) "" else "s"}", { store.selectVault(v.id); onDismiss() },
-                     { check(selected == v.id) }) { VaultBadge(v) }
+        val groups = Orgs.groups(vaults, orgs)
+        groups.forEach { group ->
+            if (groups.size > 1) VaultGroupHeader(group, Modifier.padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = Space.xs))
+            group.vaults.forEach { v ->
+                val count = items.count { it.vaultId == v.id }
+                SheetRow(v.name, "${v.roleLabel} · $count item${if (count == 1) "" else "s"}", { store.selectVault(v.id); onDismiss() },
+                         { check(selected == v.id) }) { VaultBadge(v) }
+            }
         }
         SheetRow("Manage Vaults", "Create, rename or delete vaults", onManage) { IconDisc(Icons.Rounded.Settings, size = 44.dp) }
     }
@@ -149,7 +153,8 @@ fun VaultsScreen(store: PassStore, onBack: () -> Unit) {
     val items by store.items.collectAsState()
     var editing by remember { mutableStateOf<VaultInfo?>(null) }
     var sharing by remember { mutableStateOf<VaultInfo?>(null) }
-    var creating by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf<VaultGroup?>(null) }
+    val orgs by store.orgs.collectAsState()
     var usage by remember { mutableStateOf<StorageUsage?>(null) }
     val scroll = rememberScrollState()
     val p = Palette
@@ -164,31 +169,39 @@ fun VaultsScreen(store: PassStore, onBack: () -> Unit) {
                    verticalArrangement = Arrangement.spacedBy(Space.xl)) {
                 Text("Each vault has its own key. Items in one vault can't be read with another's.",
                      style = MaterialTheme.typography.bodyMedium, color = p.muted)
-                RowGroup(title = "Your vaults") {
-                    vaults.forEachIndexed { i, v ->
-                        if (i > 0) RowDivider()
-                        val count = items.count { it.vaultId == v.id }
-                        Row(Modifier.fillMaxWidth().clickable(enabled = v.canRename) { editing = v }.padding(horizontal = Space.lg, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
-                            VaultBadge(v)
-                            Column(Modifier.weight(1f)) {
-                                Text(v.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${roleLabel(v.role)} · $count item${if (count == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall,
-                                     color = p.muted)
-                            }
-                            Box {
-                                RoundAction(Ph.UsersThree, if (v.canShare) "Share ${v.name}" else "People in ${v.name}", { sharing = v },
-                                            tint = if (v.invitesReady > 0) p.accent else p.muted)
-                                if (v.invitesReady > 0) Box(Modifier.align(Alignment.TopEnd).size(16.dp).clip(CircleShape).background(p.accent),
-                                                            contentAlignment = Alignment.Center) {
-                                    Text("${v.invitesReady}", style = MaterialTheme.typography.labelSmall, color = p.onAccent)
+                val groups = Orgs.groups(vaults, orgs)
+                groups.forEach { group ->
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        if (groups.size > 1) VaultGroupHeader(group, Modifier.padding(horizontal = 6.dp))
+                        RowGroup(title = if (groups.size > 1) null else "Your vaults") {
+                            group.vaults.forEachIndexed { i, v ->
+                                if (i > 0) RowDivider()
+                                val count = items.count { it.vaultId == v.id }
+                                Row(Modifier.fillMaxWidth().clickable(enabled = v.canRename) { editing = v }.padding(horizontal = Space.lg, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                                    VaultBadge(v)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(v.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${v.roleLabel} · $count item${if (count == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall,
+                                             color = p.muted)
+                                    }
+                                    if (!v.isPrivateWork) Box {
+                                        RoundAction(Ph.UsersThree, if (v.canShare) "Share ${v.name}" else "People in ${v.name}", { sharing = v },
+                                                    tint = if (v.invitesReady > 0) p.accent else p.muted)
+                                        if (v.invitesReady > 0) Box(Modifier.align(Alignment.TopEnd).size(16.dp).clip(CircleShape).background(p.accent),
+                                                                    contentAlignment = Alignment.Center) {
+                                            Text("${v.invitesReady}", style = MaterialTheme.typography.labelSmall, color = p.onAccent)
+                                        }
+                                    }
+                                    if (v.canRename) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.faint, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            if (v.canRename) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.faint, modifier = Modifier.size(18.dp))
+                            if (group.org?.canCreateVaults != false) {
+                                RowDivider(inset = 0.dp)
+                                AddRow(if (group.org == null) "New Vault" else "New Work Vault") { creating = group }
+                            }
                         }
                     }
-                    RowDivider(inset = 0.dp)
-                    AddRow("New Vault") { creating = true }
                 }
                 usage?.let { u ->
                     RowGroup(title = "File storage") {
@@ -210,15 +223,15 @@ fun VaultsScreen(store: PassStore, onBack: () -> Unit) {
         }
     }
 
-    if (creating) VaultEditSheet(store, null, onDismiss = { creating = false })
+    creating?.let { group -> VaultEditSheet(store, null, onDismiss = { creating = null }, org = group.org) }
     editing?.let { v -> VaultEditSheet(store, v, onDismiss = { editing = null }) }
     sharing?.let { v -> SharingSheet(store, v, onDismiss = { sharing = null }) }
 }
 
-/** New vault ([vault] null), or rename / change icon / delete an existing one. */
+/** New vault ([vault] null; [org]: the organisation it belongs to), or rename / change icon / delete an existing one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun VaultEditSheet(store: PassStore, vault: VaultInfo?, onDismiss: () -> Unit, onCreated: (String) -> Unit = {}) {
+fun VaultEditSheet(store: PassStore, vault: VaultInfo?, onDismiss: () -> Unit, org: OrgInfo? = null, onCreated: (String) -> Unit = {}) {
     var name by remember { mutableStateOf(vault?.name ?: "") }
     var icon by remember { mutableStateOf(vault?.icon?.ifBlank { null } ?: if (vault == null) "vault" else "folder") }
     var working by remember { mutableStateOf(false) }
@@ -228,8 +241,10 @@ fun VaultEditSheet(store: PassStore, vault: VaultInfo?, onDismiss: () -> Unit, o
     val scope = rememberCoroutineScope()
     val p = Palette
 
-    PassSheet(onDismiss, if (vault == null) "New vault" else "Edit vault",
-              if (vault == null) "A separate space with its own encryption key." else null) {
+    PassSheet(onDismiss, if (vault != null) "Edit vault" else org?.let { "New vault at ${it.name}" } ?: "New vault",
+              if (vault != null) null
+              else org?.let { "It belongs to ${it.name}: its owners can open it, and only people in the organisation can be added." }
+                  ?: "A separate space with its own encryption key.") {
         Column(Modifier.padding(horizontal = Space.xl, vertical = Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
             PassField(name, { name = it; error = null }, "Name")
             Text("Icon", style = MaterialTheme.typography.labelMedium, color = p.muted, modifier = Modifier.padding(start = Space.lg))
@@ -248,12 +263,12 @@ fun VaultEditSheet(store: PassStore, vault: VaultInfo?, onDismiss: () -> Unit, o
                 working = true; error = null
                 scope.launch {
                     runCatching {
-                        if (vault == null) onCreated(store.createVault(name, icon)) else store.updateVault(vault, name, icon)
+                        if (vault == null) onCreated(store.createVault(name, icon, org)) else store.updateVault(vault, name, icon)
                     }.onSuccess { onDismiss() }.onFailure { error = it.message }
                     working = false
                 }
             }, working = working, enabled = name.isNotBlank())
-            if (vault?.isOwner == true) {
+            if (vault?.canDelete == true) {
                 SecondaryButton("Delete Vault", { confirmDelete = true }, icon = Icons.Outlined.Delete, tint = Danger)
             }
         }
@@ -274,13 +289,14 @@ fun VaultEditSheet(store: PassStore, vault: VaultInfo?, onDismiss: () -> Unit, o
 @Composable
 fun MoveItemSheet(store: PassStore, item: Item, onDismiss: () -> Unit, onMoved: (Item) -> Unit) {
     val vaults by store.vaults.collectAsState()
+    val orgs by store.orgs.collectAsState()
     var working by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val p = Palette
     PassSheet({ if (working == null) onDismiss() }, "Move to vault", "It's re-encrypted with the other vault's key. Its files go with it.") {
         vaults.filter { it.canEdit && it.id != item.vaultId }.forEach { v ->
-            SheetRow(v.name, roleLabel(v.role), {
+            SheetRow(v.name, orgs.firstOrNull { it.id == v.orgId }?.let { "${it.name} · ${v.roleLabel}" } ?: v.roleLabel, {
                 if (working != null) return@SheetRow
                 working = v.id; error = null
                 scope.launch {

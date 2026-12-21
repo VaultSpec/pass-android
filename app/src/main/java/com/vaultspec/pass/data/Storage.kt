@@ -20,7 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class LocalStore(private val context: Context) {
     @Serializable
-    data class Cache(val revision: Long = 0, val vaults: Map<String, RemoteVault> = emptyMap(), val items: Map<String, RemoteItem> = emptyMap()) {
+    data class Cache(val revision: Long = 0, val vaults: Map<String, RemoteVault> = emptyMap(), val items: Map<String, RemoteItem> = emptyMap(),
+                     val orgs: List<RemoteOrg> = emptyList()) {
         fun apply(result: SyncResult): Cache {
             var vaults = if (result.full) emptyMap() else vaults
             var items = if (result.full) emptyMap() else items
@@ -33,7 +34,7 @@ class LocalStore(private val context: Context) {
                 }
             }
             for (item in result.items) items = if (item.deleted) items - item.id else items + (item.id to item)
-            return Cache(result.revision, vaults, items)
+            return Cache(result.revision, vaults, items, result.orgs)
         }
     }
 

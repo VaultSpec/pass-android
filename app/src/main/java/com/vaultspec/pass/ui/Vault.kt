@@ -89,6 +89,8 @@ import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
+import com.vaultspec.pass.data.OrgInvite
+import com.vaultspec.pass.data.Orgs
 import com.vaultspec.pass.data.PassStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -262,6 +264,7 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
                     onFilter: (Filter) -> Unit, onNew: () -> Unit, onManageVaults: () -> Unit) {
     val p = Palette
     val vaults by store.vaults.collectAsState()
+    val orgs by store.orgs.collectAsState()
     val selectedVault by store.selectedVault.collectAsState()
     val types = ItemType.entries.filter { t -> items.any { it.payload.type == t } }
     Column(Modifier.width(272.dp).fillMaxHeight()
@@ -291,9 +294,15 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
             SidebarItem("All Vaults", Icons.Rounded.Apps, allItems.size, tab == Tab.VAULT && selectedVault == null) {
                 store.selectVault(null); onTab(Tab.VAULT)
             }
-            vaults.forEach { v ->
-                SidebarItem(v.name, vaultIcon(v.icon), allItems.count { it.vaultId == v.id }, tab == Tab.VAULT && selectedVault == v.id) {
-                    store.selectVault(v.id); onTab(Tab.VAULT)
+            Orgs.groups(vaults, orgs).forEach { group ->
+                group.org?.let {
+                    Text(it.name, style = MaterialTheme.typography.labelMedium, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                         modifier = Modifier.padding(start = Space.lg, top = Space.md, bottom = Space.xs))
+                }
+                group.vaults.forEach { v ->
+                    SidebarItem(v.name, vaultIcon(v.icon), allItems.count { it.vaultId == v.id }, tab == Tab.VAULT && selectedVault == v.id) {
+                        store.selectVault(v.id); onTab(Tab.VAULT)
+                    }
                 }
             }
             Text("Categories", style = MaterialTheme.typography.titleSmall, color = p.muted,
@@ -376,6 +385,7 @@ private fun ItemList(
     val allItems by store.items.collectAsState()
     val selectedVault by store.selectedVault.collectAsState()
     var pickingVault by remember { mutableStateOf(false) }
+    var joining by remember { mutableStateOf<OrgInvite?>(null) }
     val syncing by store.syncing.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -424,6 +434,7 @@ private fun ItemList(
                     }
                 }
             }
+            item { OrgNotices(store) { joining = it } }
             syncError?.let { message ->
                 item {
                     Row(Modifier.fillMaxWidth().cardShape(RoundedCornerShape(Radius.medium)).padding(horizontal = Space.lg, vertical = Space.md),
@@ -466,6 +477,7 @@ private fun ItemList(
         PassSnackbar(toast, Modifier.align(Alignment.BottomCenter).padding(bottom = clearance + Space.lg))
     }
 
+    joining?.let { JoinOrgSheet(store, it, onDismiss = { joining = null }) }
     if (filtering) FilterSheet(items, filter, { onFilter(it); filtering = false }, { filtering = false })
     if (pickingVault) VaultPickerSheet(store, allItems, onDismiss = { pickingVault = false },
                                        onManage = { pickingVault = false; onManageVaults() })

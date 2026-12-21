@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -35,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.data.GrantStatus
 import com.vaultspec.pass.data.MemberView
+import com.vaultspec.pass.data.OrgPerson
 import com.vaultspec.pass.data.PassStore
 import com.vaultspec.pass.data.Person
 import com.vaultspec.pass.data.RemoteInvite
@@ -50,6 +54,7 @@ import com.vaultspec.pass.data.VaultInfo
 import com.vaultspec.pass.data.VaultMembers
 import com.vaultspec.pass.data.cancel
 import com.vaultspec.pass.data.changeRole
+import com.vaultspec.pass.data.colleagues
 import com.vaultspec.pass.data.findPerson
 import com.vaultspec.pass.data.invite
 import com.vaultspec.pass.data.invitedPerson
@@ -59,6 +64,7 @@ import com.vaultspec.pass.data.myFingerprint
 import com.vaultspec.pass.data.myGrant
 import com.vaultspec.pass.data.remove
 import com.vaultspec.pass.data.share
+import com.vaultspec.pass.data.shareWithColleague
 import kotlinx.coroutines.launch
 
 /*
@@ -80,7 +86,8 @@ fun SharingSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Unit) {
     LaunchedEffect(vaults) { if (vaults.none { it.id == vault.id }) onDismiss() }
     when (val s = step) {
         Step.List -> MembersSheet(store, vault, onDismiss, onAdd = { step = Step.Add }, onConfirm = { p, r -> step = Step.Confirm(p, r) })
-        Step.Add -> AddPersonSheet(store, vault, onBack = { step = Step.List }, onFound = { p, r -> step = Step.Confirm(p, r) })
+        Step.Add -> if (vault.orgId != null) AddColleagueSheet(store, vault, onBack = { step = Step.List })
+                    else AddPersonSheet(store, vault, onBack = { step = Step.List }, onFound = { p, r -> step = Step.Confirm(p, r) })
         is Step.Confirm -> ConfirmPersonSheet(store, vault, s.person, s.role, onBack = { step = Step.List })
     }
 }
@@ -105,6 +112,7 @@ private fun RoleChoice(role: String, onChange: (String) -> Unit) {
 
 @Composable
 private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Unit, onAdd: () -> Unit, onConfirm: (Person, String) -> Unit) {
+    val orgs by store.orgs.collectAsState()
     var data by remember { mutableStateOf<VaultMembers?>(null) }
     var mine by remember { mutableStateOf<Pair<Person?, GrantStatus>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -125,9 +133,12 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
 
     PassSheet(onDismiss, "Sharing", "${vault.name} · ${if (vault.isOwner) "you're the owner" else "you're “${Sharing.roleName(vault.role)}”"}") {
         Column(Modifier.padding(horizontal = Space.xl, vertical = Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+            orgs.firstOrNull { it.id == vault.orgId }?.let {
+                Text("Belongs to ${it.name}. Its owners can open it.", style = MaterialTheme.typography.bodyMedium, color = p.muted)
+            }
             if (vault.role == "viewer") Text("You can view and copy, not change anything.", style = MaterialTheme.typography.bodyMedium, color = p.muted)
             mine?.let { (by, status) ->
-                if (by != null) {
+                if (by != null && by.fingerprint != store.myFingerprint) {
                     if (status == GrantStatus.FAILED) Notice("The signature on your access doesn't match. Don't trust what's in this vault until you've checked with ${by.email}.",
                                                              Icons.Rounded.GppMaybe, Danger)
                     else Notice((if (status == GrantStatus.VERIFIED) "Shared with you by ${by.email}, signed with their key."
@@ -170,7 +181,7 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
                 }
             }
             ErrorText(error)
-            if (!vault.isOwner) SecondaryButton("Leave Vault", { leaving = true }, tint = Danger)
+            if (vault.canLeave) SecondaryButton("Leave Vault", { leaving = true }, tint = Danger)
         }
     }
 
@@ -241,6 +252,49 @@ private fun InviteRow(invite: RemoteInvite, busy: Boolean, onShare: () -> Unit, 
         else {
             if (invite.user_id != null) CompactButton("Share", onShare, primary = true)
             RoundAction(Icons.Rounded.Close, "Cancel invitation for ${invite.email}", onCancel)
+        }
+    }
+}
+
+/** Organisation vaults are shared only inside it, and its signed record already says whose key is whose. */
+@Composable
+private fun AddColleagueSheet(store: PassStore, vault: VaultInfo, onBack: () -> Unit) {
+    val orgs by store.orgs.collectAsState()
+    var people by remember { mutableStateOf<List<OrgPerson>?>(null) }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var role by remember { mutableStateOf("editor") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val org = orgs.firstOrNull { it.id == vault.orgId }?.name ?: "your organisation"
+    LaunchedEffect(vault.id) { runCatching { store.colleagues(vault) }.onSuccess { people = it }.onFailure { error = it.message } }
+
+    PassSheet(onBack, "Add a person", "Share “${vault.name}” with someone at $org.") {
+        Column(Modifier.padding(horizontal = Space.xl, vertical = Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+            val found = people
+            if (found == null) {
+                if (error == null) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Palette.muted)
+            } else if (found.isEmpty()) Notice("Everyone at $org already has this vault. Invite more people in the admin panel on the web.")
+            else RowGroup(title = "Person") {
+                found.forEachIndexed { i, person ->
+                    if (i > 0) RowDivider()
+                    Row(Modifier.fillMaxWidth().selectable(chosen == person.user_id, role = Role.RadioButton) { chosen = person.user_id }
+                            .padding(Space.lg), verticalAlignment = Alignment.CenterVertically) {
+                        Text(person.email, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (chosen == person.user_id) Icon(Icons.Rounded.Check, null, tint = Palette.accent, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            RoleChoice(role) { role = it }
+            ErrorText(error)
+            PrimaryButton("Share", {
+                val id = chosen ?: return@PrimaryButton
+                working = true; error = null
+                scope.launch {
+                    runCatching { store.shareWithColleague(vault, id, role) }.onSuccess { onBack() }.onFailure { error = it.message }
+                    working = false
+                }
+            }, working = working, enabled = chosen != null)
         }
     }
 }
