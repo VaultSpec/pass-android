@@ -66,6 +66,7 @@ import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.OneTimeCode
 import com.vaultspec.pass.data.Passkey
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.Reported
 import com.vaultspec.pass.data.variables
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -117,7 +118,7 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
     val exportKey = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(p.text("private_key").toByteArray()) } }
-            .onSuccess { toast = "Private key saved" }.onFailure { toast = "Couldn't save the key" }
+            .onSuccess { toast = "Private key saved"; store.report(Reported.COPIED, item) }.onFailure { toast = "Couldn't save the key" }
     }
     val colors = Palette
     val scroll = rememberScrollState()
@@ -174,7 +175,7 @@ fun ItemDetail(store: PassStore, item: Item, wide: Boolean, onBack: () -> Unit, 
                         RowGroup(title = title) {
                             lines.forEachIndexed { i, line ->
                                 if (i > 0) RowDivider()
-                                DetailRow(line, now, copy)
+                                DetailRow(line, now, copy) { store.report(it, item) }
                             }
                         }
                     }
@@ -270,12 +271,13 @@ private fun PasskeyRow(key: Passkey, canEdit: Boolean, onRemove: () -> Unit) {
 }
 
 @Composable
-private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Unit) {
+private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Unit, report: (Reported) -> Unit = {}) {
     val colors = Palette
     val context = LocalContext.current
     var revealed by remember(line.id) { mutableStateOf(false) }
     val code = if (line.kind == FieldKind.TOTP) remember(line.value) { OneTimeCode.parse(line.value) } else null
     val copyValue = code?.code(now) ?: line.value
+    val copyLine = { copy(line.label, copyValue); if (line.kind.secret || line.kind == FieldKind.TOTP) report(Reported.COPIED) }
     val open: (() -> Unit)? = when (line.kind) {
         FieldKind.URL -> { { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if ("://" in line.value) line.value else "https://${line.value}"))) } } }
         FieldKind.EMAIL -> { { runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${line.value}"))) } } }
@@ -285,7 +287,7 @@ private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Uni
         } else null
     }
 
-    Row(Modifier.fillMaxWidth().clickable { copy(line.label, copyValue) }.padding(start = Space.lg, end = Space.sm, top = 14.dp, bottom = 14.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick = copyLine).padding(start = Space.lg, end = Space.sm, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         // The network's or bank's logo beside a Card Type or Bank it names
         val network = if (line.id == "card_type") CardNetwork.named(line.value) else null
@@ -310,12 +312,12 @@ private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Uni
             }
         }
         if (line.kind.secret) RoundAction(if (revealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                          if (revealed) "Hide ${line.label}" else "Show ${line.label}", { revealed = !revealed })
+                                          if (revealed) "Hide ${line.label}" else "Show ${line.label}", { if (!revealed) report(Reported.VIEWED); revealed = !revealed })
         open?.let {
             RoundAction(when (line.kind) { FieldKind.EMAIL -> Icons.Rounded.Email; FieldKind.PHONE -> Icons.Rounded.Call; else -> Icons.Rounded.OpenInNew },
                         "Open ${line.label}", it)
         }
-        RoundAction(Icons.Outlined.ContentCopy, "Copy ${line.label}", { copy(line.label, copyValue) }, tint = colors.text)
+        RoundAction(Icons.Outlined.ContentCopy, "Copy ${line.label}", copyLine, tint = colors.text)
     }
 }
 

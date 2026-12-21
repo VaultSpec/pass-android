@@ -92,6 +92,7 @@ import com.vaultspec.pass.data.OneTimeCode
 import com.vaultspec.pass.data.OrgInvite
 import com.vaultspec.pass.data.Orgs
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.Reported
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -463,14 +464,14 @@ private fun ItemList(
                                      onAction = { onFilter(Filter.Favorites) })
                     }
                     items(favorites.take(3), key = { "fav-${it.id}" }) { item ->
-                        ItemCard(item, item.id == selectedId, onCopy = copy) { onSelect(item) }
+                        ItemCard(item, item.id == selectedId, onCopy = { label, value -> copy(label, value); store.report(Reported.COPIED, item) }) { onSelect(item) }
                     }
                 }
                 item(key = "h-all") {
                     SectionTitle(if (home) "All Items" else heading, Modifier.padding(top = Space.sm), action = "${visible.size}")
                 }
                 items(visible, key = { "all-${it.id}" }) { item ->
-                    ItemCard(item, item.id == selectedId, onCopy = copy) { onSelect(item) }
+                    ItemCard(item, item.id == selectedId, onCopy = { label, value -> copy(label, value); store.report(Reported.COPIED, item) }) { onSelect(item) }
                 }
             }
         }

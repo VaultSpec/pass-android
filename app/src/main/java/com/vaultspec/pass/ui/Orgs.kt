@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,7 +80,7 @@ fun VaultGroupHeader(group: VaultGroup, modifier: Modifier = Modifier) {
 fun OrgNotices(store: PassStore, onView: (OrgInvite) -> Unit) {
     val invites by store.orgInvites.collectAsState()
     val orgs by store.orgs.collectAsState()
-    val held = orgs.filter { !it.isActive || it.problem != null || it.withheld.isNotEmpty() }
+    val held = orgs.filter { !it.isActive || it.problem != null || it.withheld.isNotEmpty() || it.isReadOnly }
     if (invites.isEmpty() && held.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         invites.forEach { invite ->
@@ -92,6 +93,7 @@ fun OrgNotices(store: PassStore, onView: (OrgInvite) -> Unit) {
                       when {
                           problem != null -> "${org.name}: $problem"
                           org.withheld.isNotEmpty() -> "To open ${org.name}'s vaults, ${OrgRules.fix(org.withheld)}."
+                          org.isReadOnly -> "${org.readOnlyReason} You can still open and copy everything."
                           org.remote.status == "waiting" -> "Waiting for ${org.name} to confirm you."
                           else -> "${org.name} suspended your access, so its vaults aren't shown."
                       })
@@ -137,6 +139,8 @@ fun JoinOrgSheet(store: PassStore, invite: OrgInvite, onDismiss: () -> Unit) {
                     Meaning(Icons.Outlined.VisibilityOff, "Your personal vaults stay yours. ${invite.org_name} can't open or see them unless you share them.")
                     RowDivider()
                     Meaning(Icons.Rounded.Key, "Its admins can sign you out of VaultSpec Pass on all your devices, for example if one is lost.")
+                    RowDivider()
+                    Meaning(Icons.Rounded.History, "Its owners, admins and auditors can see when you sign in, and when you open, copy, use or export something from a work vault.")
                 }
                 ErrorText(error)
                 PrimaryButton("Accept", { run { store.accept(invite); accepted = true } }, working = working)

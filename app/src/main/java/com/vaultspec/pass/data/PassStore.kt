@@ -349,6 +349,8 @@ class PassStore(context: Context) {
     }
 
     suspend fun signOut() {
+        reporter.flush()
+        reporter.clear()
         api.logout()
         local.loadCloudRefreshToken()?.let { runCatching { api.cloudLogout(it) } }
         local.eraseAll()
@@ -461,14 +463,15 @@ class PassStore(context: Context) {
             val myTeams = orgs.firstOrNull { it.id == vault.org_id }?.remote?.teams.orEmpty()
             val role = VaultKeys.highest(listOf(vault.role) + vault.teams.map { it.role })
             val manager = role == "owner" || role == "admin"
+            val readOnly = orgs.firstOrNull { it.id == vault.org_id }?.isReadOnly == true
             VaultInfo(vault.id, text("name") ?: "Vault", role, key, text("icon").orEmpty(), epoch = vault.key_epoch ?: 1,
                 addedBy = if (vault.role == "owner") null else if (vault.wrapped_key == null) vault.teams.firstOrNull()?.added_by else vault.added_by,
                 invitesReady = if (manager) vault.invites_ready ?: 0 else 0, orgId = vault.org_id, isPrivateWork = vault.kind == "private",
-                canDelete = if (vault.org_id == null) vault.role == "owner" else manager && vault.kind != "private" &&
+                canDelete = if (vault.org_id == null) vault.role == "owner" else manager && !readOnly && vault.kind != "private" &&
                     orgs.any { it.id == vault.org_id && it.remote.role in Orgs.MANAGERS },
                 through = vault.teams.map { r -> myTeams.firstOrNull { it.id == r.team_id }?.name ?: "A team" },
                 isDirect = vault.wrapped_key != null, needsNewKey = vault.needs_new_key,
-                keyProblem = if (vault.needs_new_key) keyProblems[vault.id] else null)
+                keyProblem = if (vault.needs_new_key) keyProblems[vault.id] else null, isReadOnly = readOnly)
             // Personal vaults first, yours before others'; then each organisation's, your private work vault first
         }.sortedWith(compareBy({ v -> if (v.orgId == null) -1 else orgs.indexOfFirst { it.id == v.orgId } },
                                { if (if (it.orgId == null) it.isOwner else it.isPrivateWork) 0 else 1 }, { it.name.lowercase() }))
@@ -550,7 +553,7 @@ class PassStore(context: Context) {
     /** Moves [item] to another vault, with its files. It gets a new id there. */
     suspend fun move(item: Item, toVaultId: String): Item {
         if (_vaults.value.none { it.id == toVaultId && it.canEdit }) throw UserException("Choose a vault you can edit.")
-        if (_vaults.value.firstOrNull { it.id == item.vaultId }?.canEdit != true) throw readOnly
+        if (_vaults.value.firstOrNull { it.id == item.vaultId }?.canEdit != true) throw cannotEdit(item.vaultId)
         val newId = UUID.randomUUID().toString()
         try {
             val remote = sealAndSend(item.payload, toVaultId, newId) { target, data ->
@@ -570,9 +573,19 @@ class PassStore(context: Context) {
     /** Seals an item with its vault's current key and sends it. Every item write goes through here. */
     private suspend fun <T> sealAndSend(payload: ItemPayload, vaultId: String, id: String, send: suspend (VaultInfo, VSPOrg.SealedItem) -> T): T =
         withKey(vaultId) { vault ->
-            if (!vault.canEdit) throw readOnly
-            send(vault, VaultKeys.sealItem(payload, vault, id, cache.personal_key_changes))
+            if (!vault.canEdit) throw cannotEdit(vaultId)
+            try {
+                send(vault, VaultKeys.sealItem(payload, vault, id, cache.personal_key_changes))
+            } catch (e: ApiClient.ApiException) {
+                noticeReadOnly(e, vaultId)
+                throw e
+            }
         }
+
+    /** The server refused a change because the plan ran out since the last sync: sync, so the vault looks read-only too. */
+    private suspend fun noticeReadOnly(e: Exception, vaultId: String) {
+        if (e is ApiClient.ApiException && e.code == "read_only" && _vaults.value.firstOrNull { it.id == vaultId }?.canEdit == true) sync()
+    }
 
     /** Forgets a vault on this device at once (you left it); the next sync confirms. */
     internal fun dropVault(id: String) {
@@ -580,6 +593,22 @@ class PassStore(context: Context) {
         local.saveCache(cache)
         if (_selectedVault.value == id) selectVault(null)
         rebuild()
+    }
+
+    /** Why a vault can't be changed: its organisation's plan, or your own role. */
+    private fun cannotEdit(vaultId: String): UserException {
+        val vault = _vaults.value.firstOrNull { it.id == vaultId }?.takeIf { it.isReadOnly } ?: return readOnly
+        return _orgs.value.firstOrNull { it.id == vault.orgId }?.let { UserException(it.readOnlyReason) } ?: readOnly
+    }
+
+    // ─── Activity ────────────────────────────────────────────────────────────
+
+    private val reporter = ActivityReporter(scope) { org, events -> api.report(org, events) }
+
+    /** Tells a work vault's organisation that a secret of [item] was shown, copied or used. Nothing for personal vaults. */
+    fun report(what: Reported, item: Item) {
+        val org = _vaults.value.firstOrNull { it.id == item.vaultId }?.orgId ?: return
+        if (!isDemo) reporter.add(org, ReportedEvent(what.type, item.vaultId, item.id))
     }
 
     // ─── Items ───────────────────────────────────────────────────────────────
@@ -592,7 +621,7 @@ class PassStore(context: Context) {
                      removed: List<Attachment> = emptyList()): Item {
         val vault = _vaults.value.firstOrNull { it.id == vaultId } ?: throw UserException("Choose a vault.")
         // Every write comes through here (the app, AutoFill, passkeys): viewers can't change anything
-        if (!vault.canEdit) throw readOnly
+        if (!vault.canEdit) throw cannotEdit(vaultId)
         checkKey(vault)   // before uploading any files
         val id = existing?.id ?: UUID.randomUUID().toString()
         val uploaded = mutableListOf<Attachment>()
@@ -600,6 +629,7 @@ class PassStore(context: Context) {
             for (file in newFiles) uploaded += upload(vaultId, id, file)
         } catch (e: Exception) {
             discard(vaultId, uploaded)
+            noticeReadOnly(e, vaultId)
             throw e
         }
         val final = if (newFiles.isEmpty() && removed.isEmpty()) payload
@@ -660,7 +690,7 @@ class PassStore(context: Context) {
     suspend fun storageUsage(): StorageUsage = api.storageUsage()
 
     suspend fun delete(item: Item) {
-        if (_vaults.value.firstOrNull { it.id == item.vaultId }?.canEdit != true) throw readOnly
+        if (_vaults.value.firstOrNull { it.id == item.vaultId }?.canEdit != true) throw cannotEdit(item.vaultId)
         try {
             api.deleteItem(item.vaultId, item.id, item.version)
             cache = cache.copy(items = cache.items - item.id)
@@ -668,6 +698,7 @@ class PassStore(context: Context) {
             rebuild()
         } catch (e: ApiClient.ApiException) {
             if (e.code == "version_conflict") { sync(); throw conflict }
+            noticeReadOnly(e, item.vaultId)
             throw e
         }
     }

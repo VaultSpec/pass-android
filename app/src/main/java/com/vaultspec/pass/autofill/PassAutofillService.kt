@@ -8,11 +8,13 @@ import android.content.IntentSender
 import android.graphics.BlendMode
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.service.autofill.InlinePresentation
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
+import android.service.autofill.FillEventHistory
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
@@ -32,8 +34,10 @@ import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.Reported
 import com.vaultspec.pass.data.itemsForApp
 import com.vaultspec.pass.data.itemsMatching
+import java.util.UUID
 
 /**
  * Android autofill: logins and one-time codes in apps and browsers.
@@ -46,7 +50,24 @@ import com.vaultspec.pass.data.itemsMatching
 class PassAutofillService : AutofillService() {
     private val store get() = (application as PassApplication).store
 
+    /** The last suggestions whose use was reported, so reading Android's history again doesn't report them twice. */
+    private var reported: String? = null
+
+    /** Android fills a suggestion without telling us; it only keeps a history, until the next form. */
+    private fun reportUse() {
+        val history = fillEventHistory ?: return
+        val about = history.clientState?.getString(RESPONSE) ?: return
+        if (about == reported || store.phase.value != PassStore.Phase.Unlocked) return
+        val used = history.events.orEmpty().filter { it.type == FillEventHistory.Event.TYPE_DATASET_SELECTED }.mapNotNull { it.datasetId }.toSet()
+        if (used.isEmpty()) return
+        reported = about
+        store.items.value.filter { it.id in used }.forEach { store.report(Reported.USED, it) }
+    }
+
+    override fun onDisconnected() = reportUse()
+
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
+        reportUse()
         val structure = request.fillContexts.lastOrNull()?.structure ?: return callback.onSuccess(null)
         val form = Form.parse(structure)
         if (form.packageName == packageName || form.isEmpty) return callback.onSuccess(null)
@@ -73,6 +94,8 @@ class PassAutofillService : AutofillService() {
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) = callback.onSuccess()
 
     companion object {
+        private const val RESPONSE = "response"
+
         /** The logins and codes saved for the website (in a browser) or the app. */
         fun itemsFor(store: PassStore, form: Form): List<Item> =
             form.webDomain?.let(store::itemsMatching) ?: store.itemsForApp(form.packageName)
@@ -83,23 +106,23 @@ class PassAutofillService : AutofillService() {
          */
         fun response(context: Context, store: PassStore, form: Form, ui: Suggestions): FillResponse {
             val items = itemsFor(store, form).take(20)
-            val builder = FillResponse.Builder()
+            val builder = FillResponse.Builder().setClientState(Bundle().apply { putString(RESPONSE, UUID.randomUUID().toString()) })
             form.code?.let { id ->
                 for (item in items) for ((_, label, code) in item.payload.oneTimeCodes) {
                     val name = if (item.payload.oneTimeCodes.size > 1) "${item.payload.displayTitle} · $label" else item.payload.displayTitle
-                    builder.addDataset(ui.dataset(listOf(id to AutofillValue.forText(code.code())), name, "One-time code"))
+                    builder.addDataset(ui.dataset(listOf(id to AutofillValue.forText(code.code())), name, "One-time code", item.id))
                 }
             }
             if (form.username != null || form.password != null) {
                 for (item in items.filter { it.payload.type == ItemType.LOGIN }) {
                     val values = loginValues(item, form)
-                    if (values.isNotEmpty()) builder.addDataset(ui.dataset(values, item.payload.displayTitle, item.payload.username.ifBlank { null }))
+                    if (values.isNotEmpty()) builder.addDataset(ui.dataset(values, item.payload.displayTitle, item.payload.username.ifBlank { null }, item.id))
                 }
             }
             // Cards, identities, Aadhaar and PAN for the fields they fit
             if (form.slots.isNotEmpty()) {
                 for (item in store.items.value.filter { FormFields.suggests(it, form) }.take(12)) {
-                    builder.addDataset(ui.dataset(FormFields.values(item, form), item.payload.displayTitle, item.payload.subtitle.ifBlank { item.payload.type.label }))
+                    builder.addDataset(ui.dataset(FormFields.values(item, form), item.payload.displayTitle, item.payload.subtitle.ifBlank { item.payload.type.label }, item.id))
                 }
             }
             builder.addDataset(ui.searchDataset(form.ids, AutofillActivity.sender(context, form, pick = true)))
@@ -135,12 +158,12 @@ class Suggestions(private val context: Context, private val inline: android.view
             }
         }
 
-    /** A suggestion that fills [values] straight away. */
+    /** A suggestion that fills [values] straight away. With [id], Android's history says if it was used. */
     @Suppress("DEPRECATION")
-    fun dataset(values: List<Pair<AutofillId, AutofillValue>>, title: String, subtitle: String?): Dataset {
+    fun dataset(values: List<Pair<AutofillId, AutofillValue>>, title: String, subtitle: String?, itemId: String? = null): Dataset {
         val menu = menu(title, subtitle)
         val chip = if (next < slots - 1) inline(next++, title, subtitle, pinned = false) else null
-        val builder = Dataset.Builder(menu)
+        val builder = Dataset.Builder(menu).setId(itemId)
         for ((id, value) in values) {
             if (chip != null && Build.VERSION.SDK_INT >= 30) builder.setValue(id, value, menu, chip) else builder.setValue(id, value, menu)
         }

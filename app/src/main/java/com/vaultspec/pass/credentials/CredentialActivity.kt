@@ -42,6 +42,7 @@ import com.vaultspec.pass.crypto.WebAuthn
 import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.Reported
 import com.vaultspec.pass.data.createPasskey
 import com.vaultspec.pass.data.hostIsWithin
 import com.vaultspec.pass.data.passkeys
@@ -155,7 +156,7 @@ class CredentialActivity : FragmentActivity() {
         if (!caller.mayUse(options.rpId)) return fail("This app can't use passkeys for ${options.rpId}.")
         val itemId = intent.getStringExtra(ITEM)
         val passkeyId = intent.getStringExtra(PASSKEY)
-        val (_, key) = store.passkeys(options.rpId, options.allowed).firstOrNull { (item, key) -> item.id == itemId && key.id == passkeyId }
+        val (item, key) = store.passkeys(options.rpId, options.allowed).firstOrNull { (item, key) -> item.id == itemId && key.id == passkeyId }
             ?: return fail("That passkey isn't in your vault any more.")
         val (clientDataJson, clientDataHash) = clientData(caller, "webauthn.get", options.challenge, option.clientDataHash)
             ?: return fail("The browser didn't send what's needed to sign in.")
@@ -163,6 +164,7 @@ class CredentialActivity : FragmentActivity() {
                                               key.rpId, clientDataJson, clientDataHash)
         val result = Intent()
         PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PublicKeyCredential(json)))
+        store.report(Reported.USED, item)
         finishWith(result)
     }
 
@@ -181,6 +183,7 @@ class CredentialActivity : FragmentActivity() {
         if (caller is Caller.Untrusted) return fail("This app can't use your passwords.")
         val result = Intent()
         PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PasswordCredential(item.payload.username, item.payload.password)))
+        store.report(Reported.USED, item)
         finishWith(result)
     }
 

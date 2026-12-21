@@ -49,6 +49,7 @@ import com.vaultspec.pass.PassApplication
 import com.vaultspec.pass.data.Item
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.PassStore
+import com.vaultspec.pass.data.Reported
 import com.vaultspec.pass.data.itemsForApp
 import com.vaultspec.pass.data.itemsMatching
 import com.vaultspec.pass.ui.EmptyState
@@ -111,6 +112,7 @@ class AutofillActivity : FragmentActivity() {
         }
         val dataset = Suggestions(this, null).dataset(values, item.payload.displayTitle, item.payload.username.ifBlank { null })
         setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset))
+        store.report(Reported.USED, item)
         finish()
     }
 
