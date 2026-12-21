@@ -30,7 +30,9 @@ data class OrgInfo(val remote: RemoteOrg, val problem: String? = null) {
         runCatching { java.time.OffsetDateTime.parse(at).toInstant() <= java.time.Instant.now() }.getOrDefault(false)
     } == true
     /** Said when someone tries to change them. */
-    val readOnlyReason get() = "$name's vaults are read-only until its plan is paid for."
+    /** Says nothing about paying: Google Play doesn't allow apps to send people elsewhere to pay. */
+    val readOnlyReason get() = "$name's vaults are read-only right now. " +
+        if (remote.role in setOf("owner", "billing")) "See the email we sent you." else "Contact its owner."
     /** Owners and admins make shared work vaults, and everyone if its policies say so. */
     val canCreateVaults get() = isActive && !remote.frozen && problem == null && withheld.isEmpty() && !isReadOnly &&
         (remote.role in Orgs.MANAGERS || remote.policies?.create_vaults == "everyone")
