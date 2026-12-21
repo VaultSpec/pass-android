@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Icon
@@ -199,6 +200,9 @@ fun SettingsScreen(store: PassStore) {
                     Action("Delete Account", Icons.Outlined.PersonRemove, MaterialTheme.colorScheme.error) {
                         uriHandler.openUri("https://api.vaultspec.in/v1/account/delete")
                     }
+                }
+                RowGroup(title = "About") {
+                    Action("Privacy Policy", Icons.Outlined.PrivacyTip) { uriHandler.openUri("https://vaultspec.me/privacy/") }
                 }
                 Text("VaultSpec Pass ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = colors.faint,
                      textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
