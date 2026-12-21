@@ -6,11 +6,14 @@ import com.vaultspec.pass.data.AttachmentDownload
 import com.vaultspec.pass.data.AttachmentUpload
 import com.vaultspec.pass.data.CloudSignIn
 import com.vaultspec.pass.data.CloudTokens
+import com.vaultspec.pass.data.Members
+import com.vaultspec.pass.data.RemoteInvite
 import com.vaultspec.pass.data.RemoteItem
 import com.vaultspec.pass.data.SessionResponse
 import com.vaultspec.pass.data.StorageUsage
 import com.vaultspec.pass.data.SyncResult
 import com.vaultspec.pass.data.Tokens
+import com.vaultspec.pass.data.UserKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -202,10 +205,11 @@ class ApiClient(
         authorized("POST", "/vaults", json.encodeToString(CreateVault.serializer(), CreateVault(id, metadata, wrappedKey)))
     }
 
-    @Serializable private data class PutItem(val data: VSP.Envelope, val expected_version: Int)
+    @Serializable private data class PutItem(val data: VSP.Envelope, val expected_version: Int, val key_epoch: Int)
 
-    suspend fun putItem(vault: String, item: String, data: VSP.Envelope, expectedVersion: Int): RemoteItem =
-        decode(serializer(), authorized("PUT", "/vaults/$vault/items/$item", json.encodeToString(PutItem.serializer(), PutItem(data, expectedVersion))))
+    suspend fun putItem(vault: String, item: String, data: VSP.Envelope, expectedVersion: Int, keyEpoch: Int = 1): RemoteItem =
+        decode(serializer(), authorized("PUT", "/vaults/$vault/items/$item",
+            json.encodeToString(PutItem.serializer(), PutItem(data, expectedVersion, keyEpoch))))
 
     suspend fun deleteItem(vault: String, item: String, expectedVersion: Int) {
         authorized("DELETE", "/vaults/$vault/items/$item?expected_version=$expectedVersion", null)
@@ -221,12 +225,48 @@ class ApiClient(
         authorized("DELETE", "/vaults/$id", null)
     }
 
-    @Serializable private data class MoveItem(val expected_version: Int, val to_vault_id: String, val to_item_id: String, val data: VSP.Envelope)
+    @Serializable private data class MoveItem(
+        val expected_version: Int, val to_vault_id: String, val to_item_id: String, val data: VSP.Envelope, val to_key_epoch: Int,
+    )
 
     /** Moves an item to another vault: deleted here, created there as [toItem] (sealed for that vault). */
-    suspend fun moveItem(vault: String, item: String, expectedVersion: Int, toVault: String, toItem: String, data: VSP.Envelope): RemoteItem =
+    suspend fun moveItem(vault: String, item: String, expectedVersion: Int, toVault: String, toItem: String, data: VSP.Envelope,
+                         toKeyEpoch: Int = 1): RemoteItem =
         decode(serializer(), authorized("POST", "/vaults/$vault/items/$item/move",
-            json.encodeToString(MoveItem.serializer(), MoveItem(expectedVersion, toVault, toItem, data))))
+            json.encodeToString(MoveItem.serializer(), MoveItem(expectedVersion, toVault, toItem, data, toKeyEpoch))))
+
+    // ─── Sharing (api.md "Sharing") ──────────────────────────────────────────
+
+    @Serializable private data class Lookup(val email: String)
+    @Serializable private data class AddMember(val user_id: String, val role: String, val wrapped_key: VSP.WrappedKey, val grant_signature: VSP.Signature)
+    @Serializable private data class UpdateMember(val role: String, val grant_signature: VSP.Signature)
+    @Serializable private data class Invite(val email: String, val role: String)
+
+    suspend fun lookup(email: String): UserKeys =
+        decode(serializer(), authorized("POST", "/users/lookup", json.encodeToString(Lookup.serializer(), Lookup(email))))
+
+    suspend fun userKeys(userId: String): UserKeys = decode(serializer(), authorized("GET", "/auth/keys/$userId", null))
+
+    suspend fun members(vault: String): Members = decode(serializer(), authorized("GET", "/vaults/$vault/members", null))
+
+    suspend fun addMember(vault: String, user: String, role: String, wrappedKey: VSP.WrappedKey, grantSignature: VSP.Signature) {
+        authorized("POST", "/vaults/$vault/members", json.encodeToString(AddMember.serializer(), AddMember(user, role, wrappedKey, grantSignature)))
+    }
+
+    suspend fun updateMember(vault: String, user: String, role: String, grantSignature: VSP.Signature) {
+        authorized("PATCH", "/vaults/$vault/members/$user", json.encodeToString(UpdateMember.serializer(), UpdateMember(role, grantSignature)))
+    }
+
+    suspend fun removeMember(vault: String, user: String) {
+        authorized("DELETE", "/vaults/$vault/members/$user", null)
+    }
+
+    suspend fun invite(vault: String, email: String, role: String): RemoteInvite =
+        decode(serializer(), authorized("POST", "/vaults/$vault/invites", json.encodeToString(Invite.serializer(), Invite(email, role))))
+
+    suspend fun cancelInvite(vault: String, id: String) {
+        authorized("DELETE", "/vaults/$vault/invites/$id", null)
+    }
 
     // ─── Attachments ─────────────────────────────────────────────────────────
 

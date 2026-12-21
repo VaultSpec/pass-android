@@ -148,6 +148,7 @@ fun VaultsScreen(store: PassStore, onBack: () -> Unit) {
     val vaults by store.vaults.collectAsState()
     val items by store.items.collectAsState()
     var editing by remember { mutableStateOf<VaultInfo?>(null) }
+    var sharing by remember { mutableStateOf<VaultInfo?>(null) }
     var creating by remember { mutableStateOf(false) }
     var usage by remember { mutableStateOf<StorageUsage?>(null) }
     val scroll = rememberScrollState()
@@ -174,6 +175,14 @@ fun VaultsScreen(store: PassStore, onBack: () -> Unit) {
                                 Text(v.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${roleLabel(v.role)} · $count item${if (count == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall,
                                      color = p.muted)
+                            }
+                            Box {
+                                RoundAction(Ph.UsersThree, if (v.canShare) "Share ${v.name}" else "People in ${v.name}", { sharing = v },
+                                            tint = if (v.invitesReady > 0) p.accent else p.muted)
+                                if (v.invitesReady > 0) Box(Modifier.align(Alignment.TopEnd).size(16.dp).clip(CircleShape).background(p.accent),
+                                                            contentAlignment = Alignment.Center) {
+                                    Text("${v.invitesReady}", style = MaterialTheme.typography.labelSmall, color = p.onAccent)
+                                }
                             }
                             if (v.canRename) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.faint, modifier = Modifier.size(18.dp))
                         }
@@ -203,6 +212,7 @@ fun VaultsScreen(store: PassStore, onBack: () -> Unit) {
 
     if (creating) VaultEditSheet(store, null, onDismiss = { creating = false })
     editing?.let { v -> VaultEditSheet(store, v, onDismiss = { editing = null }) }
+    sharing?.let { v -> SharingSheet(store, v, onDismiss = { sharing = null }) }
 }
 
 /** New vault ([vault] null), or rename / change icon / delete an existing one. */
