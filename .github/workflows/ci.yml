@@ -1,0 +1,40 @@
+# Unit tests, a debug build and a shrunk release build (unsigned), on every pull request and push to main.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # "edited" too: pointing a pull request at another base changes what would be merged
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Tests and builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # Also checks that gradle-wrapper.jar is a genuine one
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: ./gradlew --console=plain testDebugUnitTest
+      - name: Debug build
+        if: ${{ !cancelled() }}
+        run: ./gradlew --console=plain assembleDebug
+      # R8 can break what the debug build doesn't
+      - name: Release build
+        if: ${{ !cancelled() }}
+        run: ./gradlew --console=plain assembleRelease
