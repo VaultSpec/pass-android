@@ -56,6 +56,14 @@ class ActivityTest {
         assertFalse(org("2020-01-01T00:00:00+00:00").canCreateVaults)
     }
 
+    @Test fun peopleAreToldWhenTheirOrganisationWillBeDeleted() {
+        fun notice(at: String?, status: String = "active") = OrgInfo(RemoteOrg("o", "Acme", role = "member", status = status, log_seq = 1,
+            log_head = "", recovery_epoch = 1, delete_at = at)).deletionNotice
+        assertTrue(notice("2027-03-15T12:00:00.123456+00:00")!!.let { "Acme will be deleted on" in it && "2027" in it })
+        assertEquals(null, notice(null))
+        assertEquals(null, notice("2027-03-15T12:00:00+00:00", "suspended"))
+    }
+
     @Test fun aReadOnlyVaultStillLetsPeopleBeRemoved() {
         val vault = VaultInfo("v", "Servers", "admin", ByteArray(0))
         assertTrue(vault.canEdit && vault.canRename && vault.canShare)

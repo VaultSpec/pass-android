@@ -80,7 +80,7 @@ fun VaultGroupHeader(group: VaultGroup, modifier: Modifier = Modifier) {
 fun OrgNotices(store: PassStore, onView: (OrgInvite) -> Unit) {
     val invites by store.orgInvites.collectAsState()
     val orgs by store.orgs.collectAsState()
-    val held = orgs.filter { !it.isActive || it.problem != null || it.withheld.isNotEmpty() || it.isReadOnly }
+    val held = orgs.filter { !it.isActive || it.problem != null || it.withheld.isNotEmpty() || it.isReadOnly || it.deletionNotice != null }
     if (invites.isEmpty() && held.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         invites.forEach { invite ->
@@ -92,6 +92,7 @@ fun OrgNotices(store: PassStore, onView: (OrgInvite) -> Unit) {
                              modifier = Modifier.size(20.dp)) },
                       when {
                           problem != null -> "${org.name}: $problem"
+                          org.deletionNotice != null -> org.deletionNotice!!
                           org.withheld.isNotEmpty() -> "To open ${org.name}'s vaults, ${OrgRules.fix(org.withheld)}."
                           org.isReadOnly -> "${org.readOnlyReason} You can still open and copy everything."
                           org.remote.status == "waiting" -> "Waiting for ${org.name} to confirm you."
