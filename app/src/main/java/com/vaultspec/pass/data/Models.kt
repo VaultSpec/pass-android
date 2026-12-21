@@ -170,6 +170,8 @@ data class RemoteOrg(
     val withheld: List<String> = emptyList(),
     /** When its vaults become (or became) read-only, because the plan isn't paid for; null while it is. */
     val read_only_at: String? = null,
+    /** When it's deleted for good, because an owner asked. */
+    val delete_at: String? = null,
 )
 
 /** Something only this app sees, for the activity log (api.md "Activity"). */

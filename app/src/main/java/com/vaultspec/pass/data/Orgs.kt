@@ -33,6 +33,13 @@ data class OrgInfo(val remote: RemoteOrg, val problem: String? = null) {
     /** Says nothing about paying: Google Play doesn't allow apps to send people elsewhere to pay. */
     val readOnlyReason get() = "$name's vaults are read-only right now. " +
         if (remote.role in setOf("owner", "billing")) "See the email we sent you." else "Contact its owner."
+    /** Said while it waits to be deleted (api.md "Organisations"); null otherwise. */
+    val deletionNotice get() = remote.delete_at?.takeIf { isActive }?.let { at ->
+        runCatching { java.time.OffsetDateTime.parse(at).atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate() }.getOrNull()
+    }?.let { day ->
+        val date = day.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.LONG))
+        "$name will be deleted on $date, with all its work vaults. Copy anything you need before then."
+    }
     /** Owners and admins make shared work vaults, and everyone if its policies say so. */
     val canCreateVaults get() = isActive && !remote.frozen && problem == null && withheld.isEmpty() && !isReadOnly &&
         (remote.role in Orgs.MANAGERS || remote.policies?.create_vaults == "everyone")
