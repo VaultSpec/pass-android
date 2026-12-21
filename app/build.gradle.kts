@@ -14,8 +14,8 @@ android {
         applicationId = "com.vaultspec.pass"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         // Production by default, debug builds too. Override with -PapiBaseUrl / -PcloudBaseUrl, or in debug builds
         // with api.base.url / cloud.base.url in local.properties (emulator: http://10.0.2.2:8000 and :8080).
