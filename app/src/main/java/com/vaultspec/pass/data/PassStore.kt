@@ -2,13 +2,16 @@ package com.vaultspec.pass.data
 
 import android.content.Context
 import android.os.Build
+import com.vaultspec.pass.BuildConfig
 import com.vaultspec.pass.crypto.VSP
 import com.vaultspec.pass.crypto.VSPOrg
 import com.vaultspec.pass.net.ApiClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +24,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import me.vaultspec.account.AccountClient
+import me.vaultspec.account.AccountException
+import me.vaultspec.account.AccountServerException
+import me.vaultspec.account.AccountSession
+import me.vaultspec.account.NameStatus
+import me.vaultspec.account.SignInResult
+import me.vaultspec.account.SignedIn
 import java.io.File
 import java.util.UUID
 import javax.crypto.Cipher
@@ -110,6 +120,14 @@ class PassStore(context: Context) {
     private var pendingCredentials: Pair<String, String>? = null
     private var pendingCloudAccess: String? = null
     private var pendingSession: SessionResponse? = null
+    /** VaultSpec accounts, version 2 (OPAQUE sign-in, keys made on the device): the Rust core through vaultspec-account. */
+    private val accounts = AccountClient(BuildConfig.CLOUD_BASE_URL, app = "pass", device = "android")
+    private var v2Check: Deferred<Boolean>? = null
+    /** The version 2 sign-in of this session: its account key opens Pass's key when the vault was sealed with an older password. */
+    private var v2: SignedIn? = null
+    private var pendingTwoFactor: SignInResult.TwoFactorRequired? = null
+    /** What Continue on the recovery kit does when it isn't Pass's own sign-up (the account's kit, after sign-up or the upgrade). */
+    private var afterKit: (suspend () -> Unit)? = null
     private val syncLock = Mutex()
     /** Outlives any screen: the sign-in screen disappears as soon as the vault unlocks. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -137,6 +155,12 @@ class PassStore(context: Context) {
         private set
     var pendingRecoveryKey: String? = null
         private set
+    /** Whose recovery key the kit shows: the VaultSpec account's (true) or, for older accounts, Pass's own. */
+    var pendingKitIsAccount = false
+        private set
+    /** Null until checked: whether Cloud has version 2 accounts on (sign-up then takes a username). */
+    private val _accountsV2 = MutableStateFlow<Boolean?>(null)
+    val accountsV2: StateFlow<Boolean?> = _accountsV2.asStateFlow()
     val fingerprint get() = account?.public_keys?.keys()?.fingerprint ?: ""
     val usesSecondPassword get() = account?.usesSecondPassword == true
     val biometricsEnabled get() = local.biometricsEnabled
@@ -159,13 +183,69 @@ class PassStore(context: Context) {
         startCode(clean, password)
     }
 
+    /** Checks once whether Cloud has version 2 accounts on. */
+    suspend fun checkAccounts(): Boolean {
+        val check = v2Check ?: scope.async { accounts.available().also { _accountsV2.value = it } }.also { v2Check = it }
+        return check.await()
+    }
+
+    suspend fun checkName(name: String): NameStatus = accounts.checkName(name)
+
+    /** A version 2 account: a username, and keys made on this device. Shows the account's recovery key next. */
+    suspend fun createAccount(name: String, domain: String, password: String, confirmation: String) {
+        if (password.length < MIN_PASSWORD) throw UserException("Use at least $MIN_PASSWORD characters.")
+        if (password != confirmation) throw UserException("The passwords don't match.")
+        val made = try {
+            accounts.signUp(name.trim(), domain, password)
+        } catch (e: AccountServerException) {
+            throw UserException(e.message ?: "Couldn't create the account. Try again.")
+        }
+        email = made.signedIn.account.mainAddress ?: name
+        showAccountKit(made.recoveryKey) { finishSignInV2(made.signedIn, password) }
+    }
+
+    private fun showAccountKit(recoveryKey: String, then: suspend () -> Unit) {
+        afterKit = then
+        pendingRecoveryKey = recoveryKey
+        pendingKitIsAccount = true
+        _phase.value = Phase.RecoveryKit
+    }
+
     /**
-     * Password step of signing in: Cloud checks it, then asks the user's phone to approve when they have one
-     * set up, or emails a code, or asks for the authenticator app's.
+     * A username, address or (older accounts) email, and the password. Version 2 accounts sign in with OPAQUE, so the
+     * password never leaves the device; version 1 accounts sign in the old way, then move to version 2.
      */
     suspend fun signIn(email: String, password: String) {
+        if (checkAccounts()) {
+            val name = email.trim()
+            when (val r = try { accounts.signIn(name, password) } catch (e: AccountServerException) { throw UserException(e.message ?: "Couldn't sign in.") }) {
+                is SignInResult.Success -> return finishSignInV2(r.signedIn, password)
+                is SignInResult.TwoFactorRequired -> {
+                    pendingTwoFactor = r
+                    this.email = name
+                    pendingCredentials = name to password
+                    _phase.value = Phase.VerifyEmail(name, totp = true)
+                    return
+                }
+                is SignInResult.Failed -> if (!r.legacy) throw UserException("Wrong username or password.")
+            }
+        }
+        signInV1(email, password)
+    }
+
+    /**
+     * Password step of the old sign-in: Cloud checks it, then asks the user's phone to approve when they have one
+     * set up, or emails a code, or asks for the authenticator app's.
+     */
+    private suspend fun signInV1(email: String, password: String) {
         val clean = email.trim().lowercase()
         startSignIn(api.cloudLogin(clean, password, approval = true), clean, password)
+    }
+
+    private suspend fun finishSignInV2(signedIn: SignedIn, password: String) {
+        v2 = signedIn
+        local.accountV2 = true
+        finishSignIn(CloudTokens(signedIn.session.accessToken, signedIn.session.refreshToken), password)
     }
 
     private fun startSignIn(login: ApiClient.CloudLogin, email: String, password: String) {
@@ -201,7 +281,7 @@ class PassStore(context: Context) {
         val cloud = api.cloudApproval(approval.requestId, approval.pollToken) ?: return false
         // The screen may have moved on while the answer was on its way
         if ((_phase.value as? Phase.ApproveSignIn)?.requestId != approval.requestId) return false
-        finishSignIn(cloud, password)
+        afterOldSignIn(cloud, password)
         return true
     }
 
@@ -219,7 +299,26 @@ class PassStore(context: Context) {
     /** The emailed, authenticator or recovery code: signs in to Cloud, then to Pass; unlocks, or sets Pass up the first time. */
     suspend fun verify(code: String) {
         val (email, password) = pendingCredentials ?: return
-        finishSignIn(api.cloudVerify(email, password, code.trim()), password)
+        pendingTwoFactor?.let { pending ->
+            val signedIn = try {
+                accounts.completeTwoFactor(pending, code)
+            } catch (e: AccountServerException) {
+                throw UserException(e.message ?: "That code didn't work.")
+            }
+            pendingTwoFactor = null
+            return finishSignInV2(signedIn, password)
+        }
+        afterOldSignIn(api.cloudVerify(email, password, code.trim()), password)
+    }
+
+    /** The old sign-in is done. With version 2 on, the account moves to it now, with the password just checked. */
+    private suspend fun afterOldSignIn(cloud: CloudTokens, password: String) {
+        if (!checkAccounts()) return finishSignIn(cloud, password)
+        val session = AccountSession(cloud.accessToken, cloud.refreshToken)
+        val up = accounts.upgrade(session, password)
+        local.accountV2 = true
+        v2 = SignedIn(session, up.account, up.accountKey)
+        showAccountKit(up.recoveryKey) { finishSignIn(cloud, password) }
     }
 
     /** After the second step (a code or the phone's approval): a Pass session, then the vault. */
@@ -233,7 +332,10 @@ class PassStore(context: Context) {
             val created = withContext(Dispatchers.Default) { VSP.createAccount(result.email, password) }
             pendingSignUp = created
             pendingCloudAccess = cloud.accessToken
+            // The account's recovery key reaches the vault (its key is sealed under the account key), so no second kit
+            if (v2 != null) return finishSignUp()
             pendingRecoveryKey = VSP.recoveryKeyText(created.recoveryKey)
+            pendingKitIsAccount = false
             _phase.value = Phase.RecoveryKit
             return
         }
@@ -246,7 +348,11 @@ class PassStore(context: Context) {
         try {
             unlockWith(session.account, masterKey(password, session.account.salt, session.account.kdf))
         } catch (e: VSP.DecryptionException) {
-            // The account password was reset by email since the vault was last sealed with it
+            // The account password changed (or was recovered) since the vault was last sealed with it
+            if (runCatching { resealFromAccountKey(session.account, password) }.getOrDefault(false)) {
+                pendingCredentials = null
+                return syncAndPrepare()
+            }
             pendingSession = session
             _phase.value = Phase.UnlockPassword(previous = true)
             return
@@ -255,8 +361,46 @@ class PassStore(context: Context) {
         syncAndPrepare()
     }
 
+    /**
+     * Version 2: Pass's account key, sealed under the VaultSpec account key, so the account's recovery key (and a
+     * password changed elsewhere) can still open the vault. Stored once per account key.
+     */
+    private suspend fun linkPassKey() {
+        val signedIn = v2 ?: return
+        val key = accountKey ?: return
+        val stored = runCatching { accounts.productKey(signedIn, "pass") }.getOrNull()
+        if (stored != null && stored.contentEquals(key)) return
+        runCatching {
+            accounts.setProductKey(signedIn, "pass", key)
+            v2 = SignedIn(signedIn.session, accounts.account(signedIn.session), signedIn.accountKey)
+        }                                       // else tried again at the next sign-in
+    }
+
+    /**
+     * The vault was sealed with an earlier account password. With a version 2 sign-in, Pass's key comes from the
+     * account key instead, and the vault is sealed again with the current password. False if that isn't possible.
+     */
+    private suspend fun resealFromAccountKey(keys: AccountKeys, password: String): Boolean {
+        val signedIn = v2 ?: return false
+        val key = accounts.productKey(signedIn, "pass") ?: return false
+        val privates = VSP.decryptPrivateKeys(key, keys.private_keys)
+        val credentials = withContext(Dispatchers.Default) { VSP.credentials(password, key) }
+        val signature = VSP.sign(privates, VSP.resetUnlockMessage(keys.user_id, VSP.unb64(credentials.salt), VSP.unb64(credentials.auth_key)))
+        val reauth = accounts.reauth(signedIn.session, password)
+        api.resetSecondPassword(signedIn.session.accessToken, ApiClient.AccountProof.ReauthToken(reauth), credentials, signature, unlockMode = "account")
+        open(keys.copy(kdf = credentials.kdf, salt = credentials.salt, account_key_password = credentials.account_key_password,
+                       unlock_mode = "account"), key, privates)
+        return true
+    }
+
     /** After the recovery kit: creates the Pass account and opens it. */
     suspend fun finishSignUp() {
+        // Kept until it works, so Continue can be pressed again after a failure
+        afterKit?.let { then ->
+            afterKit = null
+            try { then() } catch (e: Exception) { if (afterKit == null) afterKit = then; throw e }
+            return
+        }
         val pending = pendingSignUp ?: return
         val access = freshCloudAccess(pendingCloudAccess)
         val session = api.setup(access, deviceName, pending.registration)
@@ -290,6 +434,9 @@ class PassStore(context: Context) {
     }
 
     fun cancelSignUp() {
+        afterKit = null
+        pendingTwoFactor = null
+        v2 = null
         pendingSignUp = null
         pendingRecoveryKey = null
         pendingCredentials = null
@@ -338,6 +485,7 @@ class PassStore(context: Context) {
 
     fun lock() {
         askedTwoStep = false
+        v2 = null
         if (_phase.value != Phase.Unlocked || isDemo) return
         accountKey = null
         privateKeys = null
@@ -359,7 +507,7 @@ class PassStore(context: Context) {
     }
 
     suspend fun signOut() {
-        reporter.flush()
+        v2 = null
         reporter.clear()
         api.logout()
         local.loadCloudRefreshToken()?.let { runCatching { api.cloudLogout(it) } }
@@ -411,6 +559,7 @@ class PassStore(context: Context) {
 
     private fun syncAndPrepare() {
         scope.launch {
+            linkPassKey()
             sync()
             if (_syncError.value == null && _vaults.value.none { it.orgId == null }) runCatching { createVault("Personal") }
         }
@@ -754,16 +903,50 @@ class PassStore(context: Context) {
         account = updated
     }
 
+    /**
+     * Checks the VaultSpec account password; throws if it's wrong. Version 1 accounts send it to Cloud; version 2
+     * accounts prove it with OPAQUE (/v2/reauth), and the reauth token stands in for it at Pass.
+     */
+    private suspend fun accountPasswordProof(password: String, access: String): ApiClient.AccountProof {
+        val incorrect = UserException("Incorrect account password.")
+        if (local.accountV2) {
+            return try {
+                ApiClient.AccountProof.ReauthToken(accounts.reauth(AccountSession(access, ""), password))
+            } catch (e: AccountException.WrongPassword) {
+                throw incorrect
+            }
+        }
+        try {
+            api.cloudVerifyPassword(access, password)
+        } catch (e: ApiClient.ApiException) {
+            if (e.code == "invalid_credentials") throw incorrect
+            throw e
+        }
+        return ApiClient.AccountProof.Password(password)
+    }
+
     /** The VaultSpec account password (also the authenticator's). Re-seals the vault too when it unlocks it. */
     suspend fun changeAccountPassword(current: String, new: String, confirmation: String) {
         val saved = account ?: return
-        if (new.length < 8) throw UserException("Use at least 8 characters.")
+        val least = if (local.accountV2) MIN_PASSWORD else 8
+        if (new.length < least) throw UserException("Use at least $least characters.")
         if (new != confirmation) throw UserException("The passwords don't match.")
         // Check before changing anything, so the vault never ends up sealed with a password it doesn't know
         val currentMaster = if (saved.usesSecondPassword) null
             else verifyUnlockPassword(saved, current, UserException("Incorrect account password."))
-        val tokens = api.cloudChangePassword(freshCloudAccess(), current, new)
-        local.saveCloudRefreshToken(tokens.refreshToken)
+        if (local.accountV2) {
+            val access = freshCloudAccess()
+            val session = AccountSession(access, local.loadCloudRefreshToken() ?: "")
+            val next = try {
+                accounts.changePassword(session, accounts.account(session), current, new)
+            } catch (e: AccountException.WrongPassword) {
+                throw UserException("Incorrect account password.")
+            }
+            local.saveCloudRefreshToken(next.refreshToken)
+        } else {
+            val tokens = api.cloudChangePassword(freshCloudAccess(), current, new)
+            local.saveCloudRefreshToken(tokens.refreshToken)
+        }
         if (currentMaster != null) reseal(saved, currentMaster, new, "account")
     }
 
@@ -798,8 +981,10 @@ class PassStore(context: Context) {
         if (new == accountPassword) throw UserException("Use a different password from your account password.")
         val credentials = withContext(Dispatchers.Default) { VSP.credentials(new, key) }
         val signature = VSP.sign(keys, VSP.resetUnlockMessage(saved.user_id, VSP.unb64(credentials.salt), VSP.unb64(credentials.auth_key)))
+        val access = freshCloudAccess()
+        val proof = accountPasswordProof(accountPassword, access)
         try {
-            api.resetSecondPassword(freshCloudAccess(), accountPassword, credentials, signature)
+            api.resetSecondPassword(access, proof, credentials, signature)
         } catch (e: ApiClient.ApiException) {
             if (e.code == "invalid_credentials") throw UserException("Incorrect account password.")
             throw e
@@ -813,12 +998,7 @@ class PassStore(context: Context) {
     suspend fun removeSecondPassword(secondPassword: String, accountPassword: String) {
         val saved = account ?: return
         val master = verifyUnlockPassword(saved, secondPassword, UserException("Incorrect second password."))
-        try {
-            api.cloudVerifyPassword(freshCloudAccess(), accountPassword)
-        } catch (e: ApiClient.ApiException) {
-            if (e.code == "invalid_credentials") throw UserException("Incorrect account password.")
-            throw e
-        }
+        accountPasswordProof(accountPassword, freshCloudAccess())
         reseal(saved, master, accountPassword, "account")
     }
 
