@@ -204,14 +204,27 @@ class ApiClient(
     }
 
     @Serializable private data class ResetSecondPassword(
-        val cloud_token: String, val account_password: String, val new: VSP.NewCredentials,
-        val unlock_mode: String, val signature: VSP.Signature,
+        val cloud_token: String, val account_password: String? = null, val account_reauth_token: String? = null,
+        val new: VSP.NewCredentials, val unlock_mode: String, val signature: VSP.Signature,
     )
 
-    /** Forgot the second password: replaces it from this device, where the vault is open. */
-    suspend fun resetSecondPassword(cloudToken: String, accountPassword: String, new: VSP.NewCredentials, signature: VSP.Signature) {
-        authorized("POST", "/auth/second-password/reset", json.encodeToString(ResetSecondPassword.serializer(),
-            ResetSecondPassword(cloudToken, accountPassword, new, "second_password", signature)))
+    /** How Pass checks the VaultSpec account password: the password (version 1 accounts) or a reauth token (version 2). */
+    sealed interface AccountProof {
+        data class Password(val password: String) : AccountProof
+        data class ReauthToken(val token: String) : AccountProof
+    }
+
+    /**
+     * Forgot the second password: replaces it from this device, where the vault is open. With [unlockMode] "account",
+     * re-seals the vault under an account password changed elsewhere (version 2: Pass's key came from the account key).
+     */
+    suspend fun resetSecondPassword(cloudToken: String, proof: AccountProof, new: VSP.NewCredentials, signature: VSP.Signature,
+                                    unlockMode: String = "second_password") {
+        val body = when (proof) {
+            is AccountProof.Password -> ResetSecondPassword(cloudToken, account_password = proof.password, new = new, unlock_mode = unlockMode, signature = signature)
+            is AccountProof.ReauthToken -> ResetSecondPassword(cloudToken, account_reauth_token = proof.token, new = new, unlock_mode = unlockMode, signature = signature)
+        }
+        authorized("POST", "/auth/second-password/reset", json.encodeToString(ResetSecondPassword.serializer(), body))
     }
 
     suspend fun deleteAccount(authKey: ByteArray) {

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Support
 import androidx.compose.material.icons.rounded.Api
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +58,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
+import me.vaultspec.account.NameStatus
+import me.vaultspec.account.accountDomains
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -141,6 +146,76 @@ fun WelcomeScreen(onCreate: () -> Unit, onSignIn: () -> Unit) = FormPage {
 
 @Composable
 fun SignUpScreen(store: PassStore, onBack: () -> Unit) {
+    val v2 by store.accountsV2.collectAsState()
+    LaunchedEffect(Unit) { runCatching { store.checkAccounts() } }
+    if (v2 == true) CreateAccountScreen(store, onBack) else OldSignUpScreen(store, onBack)
+}
+
+private val nameProblemText = mapOf(
+    "too_short" to "Use at least 3 characters.",
+    "too_long" to "Use 40 characters or fewer.",
+    "bad_character" to "Use letters, numbers, dots, dashes and underscores.",
+    "bad_start" to "Start with a letter or number.",
+    "bad_end" to "End with a letter or number.",
+    "double_separator" to "Don't put two dots, dashes or underscores together.",
+    "reserved" to "That name isn't available.",
+)
+
+/** Version 2: a username at vaultspecmail.com or vaultspec.me. Keys are made here; the password never leaves the device. */
+@Composable
+private fun CreateAccountScreen(store: PassStore, onBack: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var domain by rememberSaveable { mutableStateOf(accountDomains.first()) }
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<NameStatus?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    BackHandler(onBack = onBack)
+    LaunchedEffect(name) {
+        status = null
+        if (name.isBlank()) return@LaunchedEffect
+        delay(400)
+        status = runCatching { store.checkName(name) }.getOrNull()
+    }
+    val nameNote = when (val s = status) {
+        is NameStatus.Available -> "${s.name}@$domain is yours to take."
+        NameStatus.Taken -> "That name is taken."
+        is NameStatus.Unavailable -> nameProblemText[s.problem] ?: "That name isn't available."
+        null -> null
+    }
+    val ready = status is NameStatus.Available && password.isNotEmpty() && confirmation.isNotEmpty()
+    val submit = {
+        if (!working && ready) {
+            working = true; error = null
+            scope.launch {
+                runCatching { store.createAccount(name, domain, password, confirmation) }.onFailure { error = it.message }
+                working = false
+            }
+        }
+    }
+    FormPage(onBack) {
+        Heading("Create your account", "One VaultSpec account for Pass, Authenticator and what comes next. Your keys are made on this device; your password never leaves it.")
+        PassField(name, { name = it.trim() }, "Username", icon = Icons.Outlined.Person)
+        SegmentedControl(accountDomains.map { it to "@$it" }, domain, { domain = it })
+        if (nameNote != null) {
+            Text(nameNote, style = MaterialTheme.typography.bodySmall,
+                 color = if (status is NameStatus.Available) Palette.muted else MaterialTheme.colorScheme.error)
+        }
+        PassField(password, { password = it }, "Password", icon = Icons.Outlined.Key, secret = true)
+        PassField(confirmation, { confirmation = it }, "Confirm password", icon = Icons.Outlined.Shield, secret = true,
+                  imeAction = ImeAction.Go, onDone = { submit() })
+        StrengthMeter(password)
+        Text("At least ${PassStore.MIN_PASSWORD} characters. A few unrelated words make a strong, memorable password.",
+             style = MaterialTheme.typography.bodySmall, color = Palette.muted)
+        ErrorText(error)
+        PrimaryButton("Continue", { submit() }, working = working, workingText = "Making your keys…", enabled = ready)
+    }
+}
+
+@Composable
+private fun OldSignUpScreen(store: PassStore, onBack: () -> Unit) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
@@ -182,10 +257,12 @@ fun RecoveryKitScreen(store: PassStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val p = Palette
+    val forAccount = store.pendingKitIsAccount
     BackHandler { store.cancelSignUp() }
     FormPage {
         Heading("Save your recovery key",
-                "Your vault is encrypted with your password. If it's ever reset and you've forgotten the old one, this key is the only way back in. VaultSpec can't recover your vault for you.") {
+                if (forAccount) "If you forget your password, this key is the only way back into your VaultSpec account and your vault. VaultSpec never sees it and can't recover your account for you."
+                else "Your vault is encrypted with your password. If it's ever reset and you've forgotten the old one, this key is the only way back in. VaultSpec can't recover your vault for you.") {
             HeadingIcon(Icons.Outlined.Support)
         }
         Column(Modifier.fillMaxWidth().card(Radius.large).padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
@@ -195,7 +272,7 @@ fun RecoveryKitScreen(store: PassStore) {
                 PillAction("Copy", Icons.Outlined.ContentCopy, Modifier.weight(1f)) { copySensitive(context, scope, "Recovery key", key) }
                 PillAction("Save or Print", Icons.Rounded.IosShare, Modifier.weight(1f)) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, "VaultSpec Pass recovery key for ${store.email}\n$key")
+                        .putExtra(Intent.EXTRA_TEXT, "${if (forAccount) "VaultSpec account" else "VaultSpec Pass"} recovery key for ${store.email}\n$key")
                     context.startActivity(Intent.createChooser(send, "Save recovery key"))
                 }
             }
@@ -204,7 +281,7 @@ fun RecoveryKitScreen(store: PassStore) {
             Toggle("I've stored it somewhere safe, away from this device", saved) { saved = it }
         }
         ErrorText(error)
-        PrimaryButton("Set Up Pass", {
+        PrimaryButton(if (forAccount) "Continue" else "Set Up Pass", {
             working = true; error = null
             scope.launch { runCatching { store.finishSignUp() }.onFailure { error = it.message }; working = false }
         }, working = working, enabled = saved)
@@ -370,8 +447,8 @@ fun SignInScreen(store: PassStore, onBack: () -> Unit) {
         }
     }
     FormPage(onBack) {
-        Heading("Sign in", "Use your VaultSpec account, the same one as VaultSpec Authenticator. Next you'll enter a code from your email or authenticator app.")
-        PassField(email, { email = it }, "Email", icon = Icons.Outlined.Email, keyboard = KeyboardType.Email)
+        Heading("Sign in", "Use your VaultSpec account, the same one as VaultSpec Authenticator.")
+        PassField(email, { email = it }, "Username or email", icon = Icons.Outlined.Email, keyboard = KeyboardType.Email)
         PassField(password, { password = it }, "Account password", icon = Icons.Outlined.Key, secret = true, imeAction = ImeAction.Go,
                   onDone = { submit() })
         ErrorText(error)

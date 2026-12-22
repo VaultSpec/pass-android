@@ -87,6 +87,11 @@ class LocalStore(private val context: Context) {
         get() = prefs.getInt(AUTO_LOCK, 60)
         set(value) { prefs.edit().putInt(AUTO_LOCK, value).apply() }
 
+    /** The VaultSpec account is version 2: its password is proved with OPAQUE, never sent. */
+    var accountV2: Boolean
+        get() = prefs.getBoolean("account_v2", false)
+        set(value) { prefs.edit().putBoolean("account_v2", value).apply() }
+
     /** The vault the list shows, or null for all of them. */
     var selectedVault: String?
         get() = prefs.getString(SELECTED_VAULT, null)
