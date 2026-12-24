@@ -491,7 +491,7 @@ fun LockScreen(store: PassStore) {
                 Text("Welcome", style = MaterialTheme.typography.displayMedium)
                 IconChip(Icons.Rounded.Lock, width = 56.dp, height = 42.dp)
             }
-            Text("back", style = MaterialTheme.typography.displayMedium, color = if (p.dark) Color(0xFFD4D4D8) else Color(0xFF52525B))
+            Text("back", style = MaterialTheme.typography.displayMedium, color = p.muted)
             Tag(store.email, icon = Icons.Outlined.Lock)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.sm)) {

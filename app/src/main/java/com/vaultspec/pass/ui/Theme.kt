@@ -43,10 +43,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,50 +58,57 @@ import com.vaultspec.pass.R
 
 // ─── Tokens ──────────────────────────────────────────────────────────────────
 
-/** Monochrome, solid surfaces (tone steps and a soft light from the top) with one brand colour: Ember. */
+/**
+ * The VaultSpec family look, as in Mail: paper and navy ink by day, navy paper at night, hairline rows. Ember is
+ * Pass's one action colour (primary buttons); selection uses ink and links the family blue. Mirrors the web app's
+ * styles.css and Apple's Theme.swift.
+ */
 @Immutable
 data class PassColors(
     val background: Color, val surface: Color, val raised: Color, val pressed: Color, val well: Color,
     val outline: Color, val strong: Color, val highlight: Color,
     val text: Color, val muted: Color, val faint: Color,
-    /** [accent] fills selected and primary controls under [onAccent]; [accentText] is the brand colour for text and icons. */
-    val accent: Color, val onAccent: Color, val accentText: Color, val dark: Boolean,
+    /** [accent] fills primary controls under [onAccent]; [accentText] is ember for text, kept for warnings of loss. */
+    val accent: Color, val onAccent: Color, val accentText: Color,
+    /** Navy ink for selection and filled secondary marks, and the blue for links and interactive icons. */
+    val ink: Color, val onInk: Color, val link: Color, val dark: Boolean,
 )
 
-// Contrast (WCAG): text on surface 15.8:1, muted on surface 6.2:1, white on accent 4.6:1, accentText 6.1:1 on dark
-// surfaces and 5.2:1 on white. Faint is for placeholders only.
+// Contrast (WCAG): text on surface 15:1, muted on paper 6.1:1, faint 4.8:1, white on ember 4.6:1, link 9:1 on paper.
 private val DarkColors = PassColors(
-    background = Color(0xFF0B0B0C), surface = Color(0xFF1B1B1E), raised = Color(0xFF26262A), pressed = Color(0xFF2E2E33),
-    well = Color(0xFF0E0E10), outline = Color(0xFF29292D), strong = Color(0xFF3A3A40), highlight = Color.White.copy(alpha = 0.07f),
-    text = Color(0xFFF5F5F7), muted = Color(0xFF9A9AA3), faint = Color(0xFF6B6B73),
-    accent = Color(0xFFD83A16), onAccent = Color.White, accentText = Color(0xFFFF6A45), dark = true,
+    background = Color(0xFF0D1322), surface = Color(0xFF152035), raised = Color(0xFF1C2842), pressed = Color(0xFF24314F),
+    well = Color(0xFF101828), outline = Color(0xFF222E47), strong = Color(0xFF34425F), highlight = Color.Transparent,
+    text = Color(0xFFEEF1F7), muted = Color(0xFFA0AAC0), faint = Color(0xFF8E99B2),
+    accent = Color(0xFFD83A16), onAccent = Color.White, accentText = Color(0xFFFF8A66),
+    ink = Color(0xFFE8ECF5), onInk = Color(0xFF101A2E), link = Color(0xFFA9BFF2), dark = true,
 )
 private val LightColors = PassColors(
-    background = Color(0xFFF2F2F4), surface = Color.White, raised = Color(0xFFEBEBEE), pressed = Color(0xFFE2E2E6),
-    well = Color(0xFFF2F2F4), outline = Color(0xFFE4E4E8), strong = Color(0xFFD4D4DA), highlight = Color.White,
-    text = Color(0xFF131A2E), muted = Color(0xFF5B6478), faint = Color(0xFF9AA1B2),
-    accent = Color(0xFFD83A16), onAccent = Color.White, accentText = Color(0xFFC4341A), dark = false,
+    background = Color(0xFFFBFBF8), surface = Color.White, raised = Color(0xFFEEF0F4), pressed = Color(0xFFE4E8EF),
+    well = Color(0xFFF4F5F8), outline = Color(0xFFE1E5EC), strong = Color(0xFFC6CDD9), highlight = Color.Transparent,
+    text = Color(0xFF16213A), muted = Color(0xFF56607A), faint = Color(0xFF626B82),
+    accent = Color(0xFFD83A16), onAccent = Color.White, accentText = Color(0xFFBF3010),
+    ink = Color(0xFF16213A), onInk = Color.White, link = Color(0xFF24448A), dark = false,
 )
 
-val LocalPassColors = staticCompositionLocalOf { DarkColors }
+val LocalPassColors = staticCompositionLocalOf { LightColors }
 val Palette: PassColors @Composable get() = LocalPassColors.current
 
-/** The brand colour for text, icons, cursors and sliders. Fills use [Palette].accent or [BrandGradient]. */
-val Accent: Color @Composable get() = Palette.accentText
+/** The colour for interactive text and icons, cursors and sliders: the family's link blue. Fills use [Palette].accent. */
+val Accent: Color @Composable get() = Palette.link
 val OnAccent: Color @Composable get() = Palette.onAccent
 
-/** The brand pair, as on the app icon (brand/vaultspec-pass-logo.svg). For artwork, not behind text. */
-val Ember = Color(0xFFFF5A36)
-val Magenta = Color(0xFFFF2E7E)
-val LogoGradient = Brush.linearGradient(listOf(Ember, Magenta))
+/** Pass's ember, as on the app icon. (Magenta was the old gradient's second stop; it is the link blue now.) */
+val Ember = Color(0xFFD83A16)
+val Magenta = Color(0xFF3B63B8)
+val LogoGradient = Brush.linearGradient(listOf(Ember, Ember))
 
-/** Primary actions: the same hues, deep enough that white labels pass 4.5:1 at both ends. */
-val BrandGradient = Brush.horizontalGradient(listOf(Color(0xFFD83A16), Color(0xFFD41F63)))
+/** Primary actions: solid ember. Kept as a brush so call sites don't change. */
+val BrandGradient = Brush.horizontalGradient(listOf(Ember, Ember))
 
-val Danger = Color(0xFFFF5A5F)
-val Warning = Color(0xFFFFB020)
-val Success = Color(0xFF34D399)
-val Favorite = Color(0xFFFFD23F)
+val Danger = Color(0xFFD94A42)
+val Warning = Color(0xFFC88A1C)
+val Success = Color(0xFF3F9A6E)
+val Favorite = Color(0xFFC98A1E)
 
 /** 8pt spacing scale. */
 object Space {
@@ -110,14 +120,15 @@ object Space {
     val xxl = 32.dp
 }
 
-/** Corner radii: chips, cards, sheets. Controls (buttons, fields, search, nav) are full pills. */
+/** Corner radii, as on the web: 10 for controls, 14 for cards, 18 for sheets. */
 object Radius {
-    val small = 14.dp
-    val medium = 24.dp
-    val large = 30.dp
+    val small = 10.dp
+    val medium = 14.dp
+    val large = 18.dp
 }
 
-val Pill: Shape = RoundedCornerShape(50)
+/** Buttons, fields and chips: softly rounded like the web's 10px controls. (The name stays from the older pill look.) */
+val Pill: Shape = RoundedCornerShape(Radius.small)
 
 /** Control heights: large (fields, primary buttons, search), medium (circle buttons), small (chips). */
 object ControlSize {
@@ -129,26 +140,34 @@ object ControlSize {
 /** How much room the bottom bar takes at the bottom of phone screens. */
 val LocalNavClearance = compositionLocalOf { 0.dp }
 
-private val Inter = FontFamily(
-    Font(R.font.inter_regular, FontWeight.Normal), Font(R.font.inter_medium, FontWeight.Medium),
-    Font(R.font.inter_semibold, FontWeight.SemiBold), Font(R.font.inter_bold, FontWeight.Bold),
-)
+// Public Sans for the interface, Source Serif 4 for titles, as in Mail: one variable file each (OFL, see licenses/).
+@OptIn(ExperimentalTextApi::class)
+private fun variable(res: Int, weight: FontWeight) =
+    Font(res, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
 
-private fun style(size: Double, weight: FontWeight, line: Double = size * 1.3, tracking: Double = 0.0, features: String? = null) =
-    TextStyle(fontFamily = Inter, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = tracking.sp,
+private val Sans = FontFamily(
+    variable(R.font.public_sans, FontWeight.Normal), variable(R.font.public_sans, FontWeight.Medium),
+    variable(R.font.public_sans, FontWeight.SemiBold), variable(R.font.public_sans, FontWeight.Bold),
+)
+val Serif = FontFamily(variable(R.font.source_serif_4, FontWeight.SemiBold), variable(R.font.source_serif_4, FontWeight.Bold))
+
+private fun style(size: Double, weight: FontWeight, line: Double = size * 1.3, tracking: Double = 0.0, features: String? = null,
+                  family: FontFamily = Sans) =
+    TextStyle(fontFamily = family, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = tracking.sp,
               fontFeatureSettings = features)
 
 private val PassTypography = Typography(
-    displayLarge = style(48.0, FontWeight.Medium, line = 56.0, tracking = -2.0),
-    displayMedium = style(42.0, FontWeight.Medium, line = 50.0, tracking = -1.6),
-    displaySmall = style(36.0, FontWeight.Medium, line = 44.0, tracking = -1.2),
-    headlineLarge = style(32.0, FontWeight.Medium, tracking = -1.0), headlineMedium = style(28.0, FontWeight.Medium, tracking = -0.8),
-    headlineSmall = style(24.0, FontWeight.Medium, tracking = -0.5),
-    titleLarge = style(18.0, FontWeight.Medium, tracking = -0.2), titleMedium = style(16.0, FontWeight.Medium, tracking = -0.1),
+    displayLarge = style(44.0, FontWeight.SemiBold, line = 52.0, tracking = -0.6, family = Serif),
+    displayMedium = style(38.0, FontWeight.SemiBold, line = 46.0, tracking = -0.5, family = Serif),
+    displaySmall = style(32.0, FontWeight.SemiBold, line = 40.0, tracking = -0.4, family = Serif),
+    headlineLarge = style(28.0, FontWeight.SemiBold, line = 34.0, tracking = -0.3, family = Serif),
+    headlineMedium = style(24.0, FontWeight.SemiBold, line = 30.0, tracking = -0.25, family = Serif),
+    headlineSmall = style(21.0, FontWeight.SemiBold, line = 27.0, tracking = -0.2, family = Serif),
+    titleLarge = style(18.0, FontWeight.SemiBold, tracking = -0.2), titleMedium = style(16.0, FontWeight.SemiBold, tracking = -0.1),
     titleSmall = style(14.0, FontWeight.Medium), bodyLarge = style(15.0, FontWeight.Normal), bodyMedium = style(14.0, FontWeight.Normal),
     bodySmall = style(13.0, FontWeight.Normal), labelLarge = style(15.0, FontWeight.Medium),
     labelMedium = style(13.0, FontWeight.Medium, features = "tnum"),
-    labelSmall = style(11.0, FontWeight.Medium, tracking = 0.6, features = "tnum"),
+    labelSmall = style(12.0, FontWeight.Medium, features = "tnum"),
 )
 
 private val PassShapes = Shapes(
@@ -204,7 +223,7 @@ fun PassTheme(content: @Composable () -> Unit) {
     }
     val base = if (p.dark) darkColorScheme() else lightColorScheme()
     val scheme = base.copy(
-        primary = p.accentText, onPrimary = p.onAccent, primaryContainer = p.raised, onPrimaryContainer = p.text,
+        primary = p.ink, onPrimary = p.onInk, primaryContainer = p.raised, onPrimaryContainer = p.text,
         secondary = p.muted, onSecondary = p.background, secondaryContainer = p.raised, onSecondaryContainer = p.text,
         tertiary = p.muted, background = p.background, onBackground = p.text, surface = p.surface, onSurface = p.text,
         surfaceVariant = p.raised, onSurfaceVariant = p.muted, outline = p.strong, outlineVariant = p.outline,
@@ -221,18 +240,14 @@ fun PassTheme(content: @Composable () -> Unit) {
 
 // ─── Surfaces ────────────────────────────────────────────────────────────────
 
-/** A hairline that catches the light along the top edge, fading out by the bottom. */
+/** A card's hairline edge; ink when selected. (The name stays from the older lit-edge look.) */
 @Composable
 fun edgeLight(selected: Boolean = false): BorderStroke {
     val p = Palette
-    return when {
-        selected -> BorderStroke(1.dp, p.accent.copy(alpha = 0.7f))
-        p.dark -> BorderStroke(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.02f))))
-        else -> BorderStroke(1.dp, p.outline)
-    }
+    return if (selected) BorderStroke(1.dp, p.text) else BorderStroke(1.dp, p.outline)
 }
 
-/** A solid card: one tone up from the page with a lit top edge. */
+/** A card: white (navy at night) on the paper, with a hairline edge. */
 @Composable
 fun Modifier.card(radius: Dp = Radius.medium, selected: Boolean = false): Modifier = cardShape(RoundedCornerShape(radius), selected)
 
@@ -242,26 +257,31 @@ fun Modifier.cardShape(shape: Shape, selected: Boolean = false, color: Color? = 
     return this.clip(shape).background(color ?: if (selected) p.pressed else p.surface).border(edgeLight(selected), shape)
 }
 
-/** The page background: solid near-black with a soft light falling from the top, like the reference's studio lighting. */
+/** The page background: plain paper (navy at night). (The name stays from the older lit look.) */
 @Composable
-fun Modifier.spotlight(): Modifier {
-    val p = Palette
-    val glow = if (p.dark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.9f)
-    return this.background(p.background).drawBehind {
-        val center = Offset(size.width * 0.6f, -size.width * 0.15f)
-        val radius = size.width * 1.1f
-        drawCircle(Brush.radialGradient(listOf(glow, Color.Transparent), center = center, radius = radius), radius = radius, center = center)
-    }
-}
+fun Modifier.spotlight(): Modifier = this.background(Palette.background)
 
-/** A raised, lit control face: brighter at the top, used for icon chips, the "+" button and promo icons. */
+/** A control face for icon chips and the "+" button: flat surface, or ink when [inverted]. */
 @Composable
 fun litFace(inverted: Boolean = false): Brush {
     val p = Palette
-    return when {
-        inverted -> Brush.verticalGradient(listOf(Color.White, Color(0xFFBDBDC3)))
-        p.dark -> Brush.verticalGradient(listOf(Color(0xFF3A3A40), Color(0xFF17171A)))
-        else -> Brush.verticalGradient(listOf(Color.White, Color(0xFFE6E6EA)))
+    return if (inverted) SolidColor(p.ink) else SolidColor(p.surface)
+}
+
+/** The security tint printed inside a VaultSpec envelope: two crossed sets of fine lines, as in Mail. */
+fun Modifier.securityTint(dark: Boolean): Modifier = drawBehind {
+    val ink = if (dark) Color(0xFF8B98B3) else Color(0xFF5D6B85)
+    val d = 4.dp.toPx() * 1.4142f
+    var x = -size.height
+    while (x < size.width) {
+        drawLine(ink.copy(alpha = 0.22f), Offset(x, 0f), Offset(x + size.height, size.height), strokeWidth = 0.75.dp.toPx())
+        x += d
+    }
+    val e = 6.dp.toPx() * 1.4142f
+    x = -size.height
+    while (x < size.width + size.height) {
+        drawLine(ink.copy(alpha = 0.13f), Offset(x, size.height), Offset(x + size.height, 0f), strokeWidth = 0.75.dp.toPx())
+        x += e
     }
 }
 

@@ -721,10 +721,10 @@ private fun MonthYearDialog(initial: String, onPick: (String) -> Unit, onDismiss
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         row.forEach { m ->
                             val on = m == month
-                            Box(Modifier.weight(1f).height(40.dp).clip(Pill).background(if (on) p.accent else p.raised)
+                            Box(Modifier.weight(1f).height(40.dp).clip(Pill).background(if (on) p.ink else p.raised)
                                     .clickable { month = m }, contentAlignment = Alignment.Center) {
                                 Text(Month.of(m).getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelLarge,
-                                     color = if (on) p.onAccent else p.text)
+                                     color = if (on) p.onInk else p.text)
                             }
                         }
                     }

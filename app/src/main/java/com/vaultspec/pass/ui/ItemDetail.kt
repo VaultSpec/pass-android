@@ -310,7 +310,7 @@ private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Uni
                     style = MonoStyle, color = colors.text)
                 line.kind == FieldKind.DATE -> Text(formatDate(line.value), style = MaterialTheme.typography.bodyLarge)
                 line.kind == FieldKind.MONTH_YEAR -> Text(formatMonthYear(line.value), style = MaterialTheme.typography.bodyLarge)
-                line.kind == FieldKind.URL || line.kind == FieldKind.EMAIL -> Text(line.value, style = MaterialTheme.typography.bodyLarge, color = Color(0xFF6EA8FF))
+                line.kind == FieldKind.URL || line.kind == FieldKind.EMAIL -> Text(line.value, style = MaterialTheme.typography.bodyLarge, color = Accent)
                 else -> Text(line.value, style = MaterialTheme.typography.bodyLarge,
                              fontFamily = if (line.kind == FieldKind.MULTILINE && line.value.length > 80) FontFamily.Monospace else null)
             }

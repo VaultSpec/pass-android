@@ -268,9 +268,9 @@ fun VaultHome(store: PassStore) {
 @Composable
 private fun NavDot(t: Tab, selected: Boolean, size: Dp = 50.dp, onClick: () -> Unit) {
     val p = Palette
-    Box(Modifier.size(size).clip(CircleShape).background(if (selected) p.accent else p.raised).clickable(onClick = onClick),
+    Box(Modifier.size(size).clip(CircleShape).background(if (selected) p.ink else p.raised).clickable(onClick = onClick),
         contentAlignment = Alignment.Center) {
-        Icon(t.icon, t.label, tint = if (selected) p.onAccent else p.text, modifier = Modifier.size(22.dp))
+        Icon(t.icon, t.label, tint = if (selected) p.onInk else p.text, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -352,7 +352,7 @@ private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
                         val width = 44.dp
                         val x by animateDpAsState(centre(tab) - width / 2, tween(220), label = "indicator")
                         Box(Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(width, 4.dp)
-                                .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)).background(LogoGradient))
+                                .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp)).background(p.ink))
                     }
                 }
             }
@@ -367,7 +367,7 @@ private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
 @Composable
 private fun BarTab(t: Tab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val p = Palette
-    val tint by animateColorAsState(if (selected) p.accentText else p.muted, tween(180), label = "tab")
+    val tint by animateColorAsState(if (selected) p.link else p.muted, tween(180), label = "tab")
     // No ripple: it would fill the tab's square. The line and the colour show the tap
     Column(modifier.fillMaxHeight().selectable(selected, remember { MutableInteractionSource() }, indication = null, role = Role.Tab, onClick = onClick).padding(top = 6.dp),
            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
@@ -466,9 +466,9 @@ private fun SidebarItem(label: String, icon: ImageVector, count: Int?, selected:
     Row(Modifier.fillMaxWidth().height(46.dp).clip(Pill).then(if (selected) Modifier.background(p.accent) else Modifier)
             .clickable(onClick = onClick).padding(horizontal = Space.lg),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
-        Icon(icon, null, tint = if (selected) p.onAccent else tint ?: p.text, modifier = Modifier.size(18.dp))
-        Text(label, style = MaterialTheme.typography.titleSmall, color = if (selected) p.onAccent else p.text, modifier = Modifier.weight(1f), maxLines = 1)
-        count?.let { Text("$it", style = MaterialTheme.typography.labelMedium, color = if (selected) p.onAccent else p.muted) }
+        Icon(icon, null, tint = if (selected) p.onInk else tint ?: p.text, modifier = Modifier.size(18.dp))
+        Text(label, style = MaterialTheme.typography.titleSmall, color = if (selected) p.onInk else p.text, modifier = Modifier.weight(1f), maxLines = 1)
+        count?.let { Text("$it", style = MaterialTheme.typography.labelMedium, color = if (selected) p.onInk else p.muted) }
     }
 }
 
@@ -652,9 +652,9 @@ private fun SearchPill(value: String, onChange: (String) -> Unit, results: Int, 
             Kbd("$results")
             RoundAction(Icons.Rounded.Close, "Clear search", { onChange("") })
         }
-        Box(Modifier.size(ControlSize.medium).clip(CircleShape).background(if (filterActive) p.accent else p.raised).clickable(onClick = onFilter),
+        Box(Modifier.size(ControlSize.medium).clip(CircleShape).background(if (filterActive) p.ink else p.raised).clickable(onClick = onFilter),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Tune, "Filter", tint = if (filterActive) p.onAccent else p.text, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Tune, "Filter", tint = if (filterActive) p.onInk else p.text, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -697,8 +697,8 @@ private fun FilterChips(items: List<Item>, filter: Filter, onFilter: (Filter) ->
 @Composable
 private fun FilterChip(label: String, icon: ImageVector?, selected: Boolean, clear: Boolean = false, onClick: () -> Unit) {
     val p = Palette
-    val tint = if (selected) p.onAccent else p.text
-    Row(Modifier.height(38.dp).cardShape(Pill, color = if (selected) p.accent else null).selectable(selected, role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp),
+    val tint = if (selected) p.onInk else p.text
+    Row(Modifier.height(38.dp).cardShape(Pill, color = if (selected) p.ink else null).selectable(selected, role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         icon?.let { Icon(it, null, tint = tint, modifier = Modifier.size(16.dp)) }
         Text(label, style = MaterialTheme.typography.labelMedium, color = tint)
