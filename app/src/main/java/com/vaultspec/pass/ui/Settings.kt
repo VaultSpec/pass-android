@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
@@ -66,7 +67,7 @@ private fun lockChoices(most: Int?) = if (most == null) autoLockChoices
     else autoLockChoices.filter { it.first < most } + (most to (if (most == 3600) "1h" else "${most / 60}m"))
 
 @Composable
-fun SettingsScreen(store: PassStore) {
+fun SettingsScreen(store: PassStore, onTour: () -> Unit = {}) {
     var page by remember { mutableStateOf("main") }
     when (page) {
         "password" -> { ChangePasswordScreen(store) { page = "main" }; return }
@@ -108,6 +109,9 @@ fun SettingsScreen(store: PassStore) {
                     Box(Modifier.padding(Space.lg)) {
                         SegmentedControl(Appearance.choices, Appearance.mode(context).value, { Appearance.set(context, it) })
                     }
+                }
+                RowGroup(title = "Getting around") {
+                    Action("Show the Tour Again", Icons.Outlined.Explore) { onTour() }
                 }
                 RowGroup(title = "Vaults") {
                     Action("Vaults & File Storage", Icons.Outlined.Folder, detail = "${vaults.size}") { page = "vaults" }
