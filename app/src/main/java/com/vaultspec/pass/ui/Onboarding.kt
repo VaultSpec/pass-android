@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -112,36 +114,55 @@ private fun HeadingIcon(icon: ImageVector) {
     }
 }
 
+/** One line of what Pass promises, under a hairline, on the welcome screen. */
 @Composable
-private fun Feature(icon: ImageVector, title: String, detail: String) {
-    val p = Palette
-    Row(Modifier.fillMaxWidth().cardShape(RoundedCornerShape(Radius.medium)).padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(p.well).border(edgeLight(), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = p.text, modifier = Modifier.size(20.dp))
-        }
-        Column {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = p.muted)
+private fun Promise(title: String, detail: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.outline))
+        Column(Modifier.padding(vertical = Space.md), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.muted)
         }
     }
 }
 
+/** The first screen: what Pass is in a sentence, three plain promises, and the way in. Same look as VaultSpec Mail's. */
 @Composable
-fun WelcomeScreen(onCreate: () -> Unit, onSignIn: () -> Unit) = FormPage {
-    LogoBadge(64.dp)
-    Text("VaultSpec Pass", style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = Space.sm))
-    Text("Logins, one-time codes, cards, API keys and notes, end-to-end encrypted. Only you can open your vault.",
-         style = MaterialTheme.typography.bodyLarge, color = Palette.muted)
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Feature(Icons.Rounded.Shield, "End-to-end encrypted", "Sealed on this device before anything is synced")
-        Feature(Icons.Rounded.Devices, "Post-quantum keys", "Vault keys use X-Wing (ML-KEM-768 + X25519)")
+fun WelcomeScreen(onCreate: () -> Unit, onSignIn: () -> Unit) {
+    val p = Palette
+    Box(Modifier.fillMaxSize().background(p.background)) {
+        // The security-envelope tint along the top, fading into the paper
+        Box(Modifier.fillMaxWidth().height(140.dp).securityTint(p.dark)) {
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(p.background.copy(alpha = 0.25f), p.background))))
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = Space.xl, vertical = Space.lg),
+               horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
+                Spacer(Modifier.height(56.dp))
+                LogoBadge(64.dp)
+                Spacer(Modifier.height(Space.xl))
+                Text("VaultSpec Pass", style = MaterialTheme.typography.labelLarge, color = p.muted)
+                Spacer(Modifier.height(Space.sm))
+                Text("Every password. Only yours to read.", style = MaterialTheme.typography.headlineMedium,
+                     modifier = Modifier.semantics { heading() })
+                Spacer(Modifier.height(Space.md))
+                Text("Passwords, passkeys, two-factor codes and SSH keys in one vault, encrypted on this phone and synced to your other devices.",
+                     style = MaterialTheme.typography.bodyLarge, color = p.muted)
+                Spacer(Modifier.height(Space.xl))
+                Promise("Sealed here first", "Items are encrypted on this phone before they're synced. We store what we can't read.")
+                Promise("Post-quantum keys", "Every vault's key is protected with X-Wing (ML-KEM-768 and X25519).")
+                Promise("Open source", "Every line of the app is public on GitHub.")
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.outline))
+                Spacer(Modifier.height(40.dp))
+                PrimaryButton("Create Account", onCreate)
+                Spacer(Modifier.height(Space.md))
+                SecondaryButton("Sign In", onSignIn)
+                Spacer(Modifier.height(Space.lg))
+                Text("One VaultSpec account signs you in to Pass, Mail and Authenticator.",
+                     style = MaterialTheme.typography.bodySmall, color = p.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            }
+        }
     }
-    Spacer(Modifier.height(Space.xs))
-    PrimaryButton("Sign In", onSignIn)
-    SecondaryButton("Create Account", onCreate)
-    Text("Use your VaultSpec account, the same one as VaultSpec Authenticator.",
-         style = MaterialTheme.typography.bodySmall, color = Palette.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable

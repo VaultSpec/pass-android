@@ -193,6 +193,16 @@ fun VaultHome(store: PassStore) {
     var filter by remember { mutableStateOf<Filter>(Filter.All) }
     var search by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
+    // The guided look around: once per account on this phone, and again from Settings
+    val context = LocalContext.current
+    val targets = remember { TourTargets() }
+    var touring by rememberSaveable { mutableStateOf(false) }
+    val who = store.email.ifBlank { "vault" }
+    LaunchedEffect(who) {
+        if (TourSeen.get(context, who)) return@LaunchedEffect
+        delay(700)
+        touring = true
+    }
 
     editing?.let { (item, type) ->
         ItemEditScreen(store, item, type, codeLink = codeLink, prefill = prefill, onDone = { saved ->
@@ -210,6 +220,7 @@ fun VaultHome(store: PassStore) {
         return
     }
 
+    CompositionLocalProvider(LocalTour provides targets) {
     BoxWithConstraints(Modifier.fillMaxSize().spotlight()) {
         val layout = when { maxWidth >= 1000.dp -> Layout.EXPANDED; maxWidth >= 600.dp -> Layout.MEDIUM; else -> Layout.COMPACT }
         val detailOpen = layout == Layout.COMPACT && tab == Tab.VAULT && items.any { it.id == selectedId }
@@ -222,7 +233,7 @@ fun VaultHome(store: PassStore) {
                     Tab.GENERATOR -> GeneratorScreen(onClose = null, onUse = null, onSaveAsLogin = {
                         prefill = it; editing = null to ItemType.LOGIN
                     })
-                    Tab.SETTINGS -> SettingsScreen(store)
+                    Tab.SETTINGS -> SettingsScreen(store, onTour = { tab = Tab.VAULT; touring = true })
                     Tab.VAULT -> VaultPane(store, items, filter, { filter = it }, search, { search = it }, listState, selectedId,
                                            { selectedId = it }, onEdit = { editing = it to it.payload.type },
                                            onManageVaults = { managingVaults = true }, onAddCode = { scanSheet = true })
@@ -252,6 +263,33 @@ fun VaultHome(store: PassStore) {
                 content(Modifier.weight(1f))
             }
         }
+        if (touring) {
+            val steps = listOf(
+                TourStep("A quick look around",
+                         "Your vault is encrypted on this phone before anything is synced. Here's where things are; it takes under a minute.",
+                         before = { tab = Tab.VAULT; selectedId = null; filter = Filter.All; search = ""; creating = false }),
+                TourStep("Find anything",
+                         "Search titles, usernames and websites. The button on the right narrows the list to one kind of item.",
+                         target = { it["search"] }, before = { tab = Tab.VAULT; selectedId = null }),
+                TourStep("Codes live with their logins",
+                         "Codes shows every two-factor code in one place, counting down. Each one also sits on the login it belongs to, ready after the password.",
+                         target = { it["chip.codes"] ?: it["side.codes"] }),
+                TourStep("Copy without opening",
+                         "The buttons on an item copy its password or one-time code in one tap. Tap the item itself for everything else.",
+                         target = { it["item.first"] }),
+                TourStep("Add something",
+                         "Save a login, card, API key or note, or make a strong password with the generator. It's encrypted here before it's synced.",
+                         target = { it["new"] }),
+                TourStep("Password Health",
+                         "Health points out weak and reused passwords, and checks for ones in known breaches without your passwords leaving this phone.",
+                         target = { it["tab.HEALTH"] }),
+                TourStep("Make it yours",
+                         "Autofill, unlocking with your fingerprint, vaults and your account are in Settings. You can replay this tour from there.",
+                         target = { it["tab.SETTINGS"] }),
+            )
+            TourOverlay(steps, targets) { touring = false; TourSeen.set(context, who) }
+        }
+    }
     }
 
     if (scanSheet) ScanCodeSheet(scanner, onDismiss = { scanSheet = false })
@@ -343,9 +381,9 @@ private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
                         else -> maxWidth / 2
                     }
                     Row(Modifier.fillMaxSize().selectableGroup()) {
-                        left.forEach { t -> BarTab(t, t == tab, Modifier.weight(1f / left.size)) { onTab(t) } }
+                        left.forEach { t -> BarTab(t, t == tab, Modifier.weight(1f / left.size).tourTarget("tab.${t.name}")) { onTab(t) } }
                         Spacer(Modifier.width(BarCentre))
-                        right.forEach { t -> BarTab(t, t == tab, Modifier.weight(1f / right.size)) { onTab(t) } }
+                        right.forEach { t -> BarTab(t, t == tab, Modifier.weight(1f / right.size).tourTarget("tab.${t.name}")) { onTab(t) } }
                     }
                     // The generator opens from +, so no tab is marked while it's open
                     if (tab in NavTabs) {
@@ -357,7 +395,7 @@ private fun BottomBar(tab: Tab, onTab: (Tab) -> Unit, onNew: () -> Unit) {
                 }
             }
         }
-        Box(Modifier.align(Alignment.TopCenter).size(PlusSize).shadow(10.dp, CircleShape, ambientColor = p.accent, spotColor = p.accent)
+        Box(Modifier.align(Alignment.TopCenter).size(PlusSize).tourTarget("new").shadow(10.dp, CircleShape, ambientColor = p.accent, spotColor = p.accent)
                 .background(BrandGradient).clickable(role = Role.Button, onClick = onNew), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.Add, "New item", tint = p.onAccent, modifier = Modifier.size(28.dp))
         }
@@ -388,9 +426,9 @@ private fun VerticalNav(store: PassStore, tab: Tab, onTab: (Tab) -> Unit, onNew:
         LogoCircle(44.dp)
         Spacer(Modifier.weight(1f))
         Column(Modifier.cardShape(Pill).padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            NavTabs.forEach { t -> NavDot(t, t == tab) { onTab(t) } }
+            NavTabs.forEach { t -> Box(Modifier.tourTarget("tab.${t.name}")) { NavDot(t, t == tab) { onTab(t) } } }
         }
-        PlusButton(onNew)
+        Box(Modifier.tourTarget("new")) { PlusButton(onNew) }
         Spacer(Modifier.weight(1f))
         RoundAction(Icons.Outlined.Lock, "Lock", { store.lock() }, bordered = true)
     }
@@ -416,11 +454,12 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
                 Text(store.email, style = MaterialTheme.typography.bodySmall, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        PrimaryButton("New Item", onNew)
+        PrimaryButton("New Item", onNew, Modifier.tourTarget("new"))
         Spacer(Modifier.height(Space.lg))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Tab.entries.forEach { t ->
-                SidebarItem(if (t == Tab.HEALTH) "Password Health" else t.label, t.icon, null, t == tab && (t != Tab.VAULT || filter == Filter.All)) {
+                SidebarItem(if (t == Tab.HEALTH) "Password Health" else t.label, t.icon, null, t == tab && (t != Tab.VAULT || filter == Filter.All),
+                            modifier = Modifier.tourTarget("tab.${t.name}")) {
                     onTab(t); if (t == Tab.VAULT) onFilter(Filter.All)
                 }
             }
@@ -445,7 +484,7 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
             }
             Text("Categories", style = MaterialTheme.typography.titleSmall, color = p.muted,
                  modifier = Modifier.padding(start = Space.lg, top = Space.xl, bottom = Space.sm))
-            SidebarItem("Codes", Icons.Rounded.Timer, items.count { it.hasCode }, tab == Tab.VAULT && filter == Filter.Codes) { onFilter(Filter.Codes) }
+            SidebarItem("Codes", Icons.Rounded.Timer, items.count { it.hasCode }, tab == Tab.VAULT && filter == Filter.Codes, modifier = Modifier.tourTarget("side.codes")) { onFilter(Filter.Codes) }
             val favorites = items.count { it.payload.favorite }
             if (favorites > 0) SidebarItem("Favorites", Icons.Rounded.Star, favorites, tab == Tab.VAULT && filter == Filter.Favorites, Favorite) {
                 onFilter(Filter.Favorites)
@@ -461,9 +500,10 @@ private fun Sidebar(store: PassStore, items: List<Item>, allItems: List<Item>, t
 }
 
 @Composable
-private fun SidebarItem(label: String, icon: ImageVector, count: Int?, selected: Boolean, tint: Color? = null, onClick: () -> Unit) {
+private fun SidebarItem(label: String, icon: ImageVector, count: Int?, selected: Boolean, tint: Color? = null, modifier: Modifier = Modifier,
+                        onClick: () -> Unit) {
     val p = Palette
-    Row(Modifier.fillMaxWidth().height(46.dp).clip(Pill).then(if (selected) Modifier.background(p.accent) else Modifier)
+    Row(modifier.fillMaxWidth().height(46.dp).clip(Pill).then(if (selected) Modifier.background(p.ink) else Modifier)
             .clickable(onClick = onClick).padding(horizontal = Space.lg),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.md)) {
         Icon(icon, null, tint = if (selected) p.onInk else tint ?: p.text, modifier = Modifier.size(18.dp))
@@ -567,7 +607,7 @@ private fun ItemList(
                     RoundAction(Icons.Outlined.Lock, "Lock", { store.lock() }, bordered = true)
                 }
             }
-            item { SearchPill(search, onSearch, visible.size, filterActive = filter is Filter.OfType) { filtering = true } }
+            item { Box(Modifier.tourTarget("search")) { SearchPill(search, onSearch, visible.size, filterActive = filter is Filter.OfType) { filtering = true } } }
             item { FilterChips(items, filter, onFilter) }
             item { OrgNotices(store) { joining = it } }
             syncError?.let { message ->
@@ -612,14 +652,15 @@ private fun ItemList(
                                      onAction = { onFilter(Filter.Favorites) })
                     }
                     items(favorites.take(3), key = { "fav-${it.id}" }) { item ->
-                        ItemCard(item, item.id == selectedId, onCopy = { label, value -> copy(label, value); store.report(Reported.COPIED, item) }) { onSelect(item) }
+                        Box(if (item.id == favorites.first().id) Modifier.tourTarget("item.first") else Modifier) { ItemCard(item, item.id == selectedId, onCopy = { label, value -> copy(label, value); store.report(Reported.COPIED, item) }) { onSelect(item) } }
                     }
                 }
                 item(key = "h-all") {
                     SectionTitle(if (home) "All Items" else heading, Modifier.padding(top = Space.sm), action = "${visible.size}")
                 }
+                val tagFirst = !(home && favorites.isNotEmpty())
                 items(visible, key = { "all-${it.id}" }) { item ->
-                    ItemCard(item, item.id == selectedId, onCopy = { label, value -> copy(label, value); store.report(Reported.COPIED, item) }) { onSelect(item) }
+                    Box(if (tagFirst && item.id == visible.first().id) Modifier.tourTarget("item.first") else Modifier) { ItemCard(item, item.id == selectedId, onCopy = { label, value -> copy(label, value); store.report(Reported.COPIED, item) }) { onSelect(item) } }
                 }
             }
         }
@@ -688,7 +729,7 @@ private fun ItemCard(item: Item, selected: Boolean, onCopy: (String, String) -> 
 private fun FilterChips(items: List<Item>, filter: Filter, onFilter: (Filter) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
         FilterChip("All", null, filter == Filter.All) { onFilter(Filter.All) }
-        FilterChip("Codes", Icons.Rounded.Timer, filter == Filter.Codes) { onFilter(Filter.Codes) }
+        Box(Modifier.tourTarget("chip.codes")) { FilterChip("Codes", Icons.Rounded.Timer, filter == Filter.Codes) { onFilter(Filter.Codes) } }
         if (filter == Filter.Favorites || items.any { it.payload.favorite }) FilterChip("Favorites", Icons.Rounded.Star, filter == Filter.Favorites) { onFilter(Filter.Favorites) }
         if (filter is Filter.OfType) FilterChip(filter.type.plural, filter.type.icon, true, clear = true) { onFilter(Filter.All) }
     }
