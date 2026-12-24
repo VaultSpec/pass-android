@@ -153,32 +153,10 @@ val ItemType.icon: ImageVector
         ItemType.OTHER -> Ph.SquaresFour
     }
 
-/** Each type's glyph colour: the only colour in the UI, like brand logos on black discs. */
+/** Each type's glyph colour: one slate ink for every type, as on the web and in Mail (readable on paper and navy). */
+@Suppress("UnusedReceiverParameter")
 val ItemType.tint: Color
-    get() = when (this) {
-        ItemType.LOGIN -> Color(0xFF6EA8FF)
-        ItemType.PASSWORD -> Color(0xFF2DD4BF)
-        ItemType.NOTE -> Color(0xFFFBBF24)
-        ItemType.API_CREDENTIAL -> Color(0xFF34D399)
-        ItemType.CARD -> Color(0xFFF472B6)
-        ItemType.IDENTITY -> Color(0xFFA78BFA)
-        ItemType.BANK_ACCOUNT -> Color(0xFFFB923C)
-        ItemType.WIFI -> Color(0xFF22D3EE)
-        ItemType.SSH_KEY -> Color(0xFFA3E635)
-        ItemType.DATABASE -> Color(0xFFF87171)
-        ItemType.SERVER -> Color(0xFF818CF8)
-        ItemType.SOFTWARE_LICENSE -> Color(0xFFFACC15)
-        ItemType.CRYPTO_WALLET -> Color(0xFFF59E0B)
-        ItemType.EMAIL_ACCOUNT -> Color(0xFF38BDF8)
-        ItemType.PASSPORT -> Color(0xFFC084FC)
-        ItemType.DRIVER_LICENSE -> Color(0xFF4ADE80)
-        ItemType.AADHAAR -> Color(0xFFFB923C)
-        ItemType.PAN -> Color(0xFF60A5FA)
-        ItemType.MEMBERSHIP -> Color(0xFFFB7185)
-        ItemType.ONE_TIME_CODE -> Color(0xFF5EEAD4)
-        ItemType.ENVIRONMENT -> Color(0xFF86EFAC)
-        ItemType.OTHER -> Color(0xFFA1A1AA)
-    }
+    get() = Color(0xFF6B7690)
 
 val ItemType.blurb: String
     get() = when (this) {
@@ -338,7 +316,7 @@ fun KindTile(kind: FieldKind, size: Dp = 44.dp) {
 fun IconChip(icon: ImageVector, width: Dp = 64.dp, height: Dp = 44.dp, inverted: Boolean = false) {
     val p = Palette
     Box(Modifier.size(width, height).clip(Pill).background(litFace(inverted)).border(edgeLight(), Pill), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = if (inverted) Color(0xFF111113) else p.text, modifier = Modifier.size(height * 0.58f))
+        Icon(icon, null, tint = if (inverted) p.onInk else p.text, modifier = Modifier.size(height * 0.58f))
     }
 }
 
@@ -404,10 +382,10 @@ fun RowDivider(inset: Dp = Space.lg) = HorizontalDivider(Modifier.padding(start 
 @Composable
 fun Tag(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color = Palette.muted, selected: Boolean = false) {
     val p = Palette
-    Row(modifier.height(30.dp).clip(Pill).background(if (selected) p.accent else p.raised).padding(horizontal = Space.md),
+    Row(modifier.height(30.dp).clip(Pill).background(if (selected) p.ink else p.raised).padding(horizontal = Space.md),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        icon?.let { Icon(it, null, tint = if (selected) p.onAccent else tint, modifier = Modifier.size(14.dp)) }
-        Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) p.onAccent else p.text, maxLines = 1)
+        icon?.let { Icon(it, null, tint = if (selected) p.onInk else tint, modifier = Modifier.size(14.dp)) }
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) p.onInk else p.text, maxLines = 1)
     }
 }
 
@@ -428,7 +406,7 @@ fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: 
             val on = value == selected
             Box(Modifier.weight(1f).fillMaxHeight().clip(Pill).then(if (on) Modifier.background(p.accent) else Modifier)
                     .clickable { onSelect(value) }, contentAlignment = Alignment.Center) {
-                Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) p.onAccent else p.muted, maxLines = 1)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) p.onInk else p.muted, maxLines = 1)
             }
         }
     }
@@ -513,7 +491,7 @@ fun Toggle(label: String, value: Boolean, modifier: Modifier = Modifier, icon: I
         icon?.let { IconDisc(it); Spacer(Modifier.width(Space.md)) }
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(value, onChange, colors = SwitchDefaults.colors(
-            checkedTrackColor = p.accent, checkedThumbColor = p.onAccent, checkedBorderColor = p.accent, checkedIconColor = p.accent,
+            checkedTrackColor = p.ink, checkedThumbColor = p.onInk, checkedBorderColor = p.ink, checkedIconColor = p.ink,
             uncheckedTrackColor = p.raised, uncheckedThumbColor = p.muted, uncheckedBorderColor = p.strong,
         ))
     }
@@ -714,7 +692,7 @@ fun ErrorText(message: String?) {
 /** Time left for a one-time code, as a small draining ring. */
 @Composable
 fun CountdownRing(remaining: Int, period: Int, size: Dp = 22.dp) {
-    val color = if (remaining <= 5) Danger else Palette.accentText
+    val color = if (remaining <= 5) Danger else Palette.link
     val track = Palette.strong
     Canvas(Modifier.size(size)) {
         val stroke = 2.dp.toPx()
@@ -749,8 +727,8 @@ fun TotpBar(code: OneTimeCode, now: Long, modifier: Modifier = Modifier) {
 /** A password with digits and symbols coloured, so look-alike characters are easy to tell apart. */
 @Composable
 fun passwordAnnotated(password: String): AnnotatedString {
-    val digit = Color(0xFF6EA8FF)
-    val symbol = Color(0xFFFFB020)
+    val digit = Palette.link
+    val symbol = Favorite
     return buildAnnotatedString {
         password.forEach { c ->
             when {

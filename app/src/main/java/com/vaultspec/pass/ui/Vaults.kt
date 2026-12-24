@@ -96,8 +96,8 @@ fun vaultIcon(name: String): ImageVector = vaultIcons.firstOrNull { it.first == 
 @Composable
 fun VaultBadge(vault: VaultInfo?, size: Dp = 44.dp, selected: Boolean = false) {
     val p = Palette
-    Box(Modifier.size(size).clip(CircleShape).background(if (selected) p.accent else p.raised), contentAlignment = Alignment.Center) {
-        Icon(vault?.let { vaultIcon(it.icon) } ?: Ph.SquaresFour, null, tint = if (selected) p.onAccent else p.text,
+    Box(Modifier.size(size).clip(CircleShape).background(if (selected) p.ink else p.raised), contentAlignment = Alignment.Center) {
+        Icon(vault?.let { vaultIcon(it.icon) } ?: Ph.SquaresFour, null, tint = if (selected) p.onInk else p.text,
              modifier = Modifier.size(size * 0.5f))
     }
 }
@@ -251,10 +251,10 @@ fun VaultEditSheet(store: PassStore, vault: VaultInfo?, onDismiss: () -> Unit, o
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                 vaultIcons.forEach { (key, image) ->
                     val on = key == icon
-                    Box(Modifier.size(48.dp).clip(CircleShape).background(if (on) p.accent else p.raised)
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(if (on) p.ink else p.raised)
                             .then(if (on) Modifier else Modifier.border(edgeLight(), CircleShape))
                             .clickable { icon = key }, contentAlignment = Alignment.Center) {
-                        Icon(image, key, tint = if (on) p.onAccent else p.text, modifier = Modifier.size(22.dp))
+                        Icon(image, key, tint = if (on) p.onInk else p.text, modifier = Modifier.size(22.dp))
                     }
                 }
             }

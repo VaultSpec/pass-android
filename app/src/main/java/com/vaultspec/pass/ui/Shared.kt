@@ -247,9 +247,9 @@ private fun PeriodChoice(period: LinkPeriod, date: LocalDate, allowsOnce: Boolea
                 }) { Text("Done") }
             },
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel", color = p.muted) } }) {
-            DatePicker(state, title = { Text("Last day", color = p.muted, modifier = Modifier.padding(start = Space.xl, top = Space.lg)) }, colors = DatePickerDefaults.colors(containerColor = p.surface, selectedDayContainerColor = p.accent,
-                selectedDayContentColor = p.onAccent, todayDateBorderColor = p.accent, todayContentColor = p.text,
-                selectedYearContainerColor = p.accent, selectedYearContentColor = p.onAccent))
+            DatePicker(state, title = { Text("Last day", color = p.muted, modifier = Modifier.padding(start = Space.xl, top = Space.lg)) }, colors = DatePickerDefaults.colors(containerColor = p.surface, selectedDayContainerColor = p.ink,
+                selectedDayContentColor = p.onInk, todayDateBorderColor = p.ink, todayContentColor = p.text,
+                selectedYearContainerColor = p.ink, selectedYearContentColor = p.onInk))
         }
     }
 }

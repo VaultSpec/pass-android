@@ -385,7 +385,7 @@ private fun AddTeamSheet(store: PassStore, vault: VaultInfo, onBack: () -> Unit)
                         Text(team.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         val on = chosen == team.id
                         Icon(if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
-                             tint = if (on) Palette.accent else Palette.muted, modifier = Modifier.size(22.dp))
+                             tint = if (on) Palette.link else Palette.muted, modifier = Modifier.size(22.dp))
                     }
                 }
             }

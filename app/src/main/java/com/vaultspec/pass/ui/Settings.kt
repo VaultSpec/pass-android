@@ -95,8 +95,8 @@ fun SettingsScreen(store: PassStore) {
                    verticalArrangement = Arrangement.spacedBy(Space.xl)) {
                 Row(Modifier.fillMaxWidth().card(Radius.large).padding(Space.lg), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
-                    Box(Modifier.size(56.dp).clip(CircleShape).background(BrandGradient), contentAlignment = Alignment.Center) {
-                        Text(store.email.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = OnAccent)
+                    Box(Modifier.size(56.dp).clip(CircleShape).background(Palette.ink), contentAlignment = Alignment.Center) {
+                        Text(store.email.take(1).uppercase(), fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Palette.onInk)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(store.email, style = MaterialTheme.typography.titleMedium)
