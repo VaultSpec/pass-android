@@ -68,7 +68,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -288,7 +287,7 @@ fun RecoveryKitScreen(store: PassStore) {
         }
         Column(Modifier.fillMaxWidth().card(Radius.large).padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {
             Text("Recovery key", style = MaterialTheme.typography.labelMedium, color = p.muted)
-            Text(key, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp))
+            Text(key, fontFamily = PlexMono, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp))
             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 PillAction("Copy", Icons.Outlined.ContentCopy, Modifier.weight(1f)) { copySensitive(context, scope, "Recovery key", key) }
                 PillAction("Save or Print", Icons.Rounded.IosShare, Modifier.weight(1f)) {

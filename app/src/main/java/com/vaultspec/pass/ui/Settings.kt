@@ -50,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -184,7 +183,7 @@ fun SettingsScreen(store: PassStore, onTour: () -> Unit = {}) {
                     Column(Modifier.fillMaxWidth().clickable { copySensitive(context, scope, "Key fingerprint", store.fingerprint) }.padding(Space.lg),
                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Key fingerprint", style = MaterialTheme.typography.labelMedium, color = colors.muted)
-                        Text(store.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                        Text(store.fingerprint, fontFamily = PlexMono, style = MaterialTheme.typography.bodyMedium)
                     }
                     RowDivider()
                     Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.md)) {

@@ -42,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -252,7 +251,7 @@ private fun MemberRow(vault: VaultInfo, m: MemberView, busy: Boolean, onRole: (S
                 Text("Key changed since you last shared with them", style = MaterialTheme.typography.bodySmall, color = Warning)
             }
             if (m.person != null && !m.isMe) SelectionContainer {
-                Text(m.person.fingerprint, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = p.muted)
+                Text(m.person.fingerprint, style = MaterialTheme.typography.bodySmall.copy(fontFamily = PlexMono), color = p.muted)
             }
         }
         RoleMenu(m.role, manageable, busy, onRole, onRemove)
@@ -474,7 +473,7 @@ private fun ConfirmPersonSheet(store: PassStore, vault: VaultInfo, person: Perso
                     if (i > 0) RowDivider()
                     Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = 12.dp)) {
                         Text(label, style = MaterialTheme.typography.labelMedium, color = p.muted)
-                        SelectionContainer { Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace)) }
+                        SelectionContainer { Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFamily = PlexMono)) }
                     }
                 }
             }

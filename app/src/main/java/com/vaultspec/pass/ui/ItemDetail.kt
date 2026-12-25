@@ -52,7 +52,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.crypto.SshKeys
 import com.vaultspec.pass.data.Attachment
@@ -312,7 +311,7 @@ private fun DetailRow(line: DetailLine, now: Long, copy: (String, String) -> Uni
                 line.kind == FieldKind.MONTH_YEAR -> Text(formatMonthYear(line.value), style = MaterialTheme.typography.bodyLarge)
                 line.kind == FieldKind.URL || line.kind == FieldKind.EMAIL -> Text(line.value, style = MaterialTheme.typography.bodyLarge, color = Accent)
                 else -> Text(line.value, style = MaterialTheme.typography.bodyLarge,
-                             fontFamily = if (line.kind == FieldKind.MULTILINE && line.value.length > 80) FontFamily.Monospace else null)
+                             fontFamily = if (line.kind == FieldKind.MULTILINE && line.value.length > 80 || line.id == "ssh-fingerprint") PlexMono else null)
             }
         }
         if (line.kind.secret) RoundAction(if (revealed) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,

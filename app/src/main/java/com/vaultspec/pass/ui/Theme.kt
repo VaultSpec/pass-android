@@ -140,30 +140,30 @@ object ControlSize {
 /** How much room the bottom bar takes at the bottom of phone screens. */
 val LocalNavClearance = compositionLocalOf { 0.dp }
 
-// Public Sans for the interface, Source Serif 4 for titles, as in Mail: one variable file each (OFL, see licenses/).
+// IBM Plex Sans for all text, titles in its heavier weights, and IBM Plex Mono for codes, passwords and keys, as in every
+// VaultSpec app (OFL, see licenses/). Plex Sans is one variable file; each weight sets its axis.
 @OptIn(ExperimentalTextApi::class)
 private fun variable(res: Int, weight: FontWeight) =
     Font(res, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
 
 private val Sans = FontFamily(
-    variable(R.font.public_sans, FontWeight.Normal), variable(R.font.public_sans, FontWeight.Medium),
-    variable(R.font.public_sans, FontWeight.SemiBold), variable(R.font.public_sans, FontWeight.Bold),
+    variable(R.font.ibm_plex_sans, FontWeight.Normal), variable(R.font.ibm_plex_sans, FontWeight.Medium),
+    variable(R.font.ibm_plex_sans, FontWeight.SemiBold), variable(R.font.ibm_plex_sans, FontWeight.Bold),
 )
-val Serif = FontFamily(variable(R.font.source_serif_4, FontWeight.SemiBold), variable(R.font.source_serif_4, FontWeight.Bold))
+val PlexMono = FontFamily(Font(R.font.ibm_plex_mono_regular, FontWeight.Normal), Font(R.font.ibm_plex_mono_bold, FontWeight.Bold))
 
-private fun style(size: Double, weight: FontWeight, line: Double = size * 1.3, tracking: Double = 0.0, features: String? = null,
-                  family: FontFamily = Sans) =
-    TextStyle(fontFamily = family, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = tracking.sp,
+private fun style(size: Double, weight: FontWeight, line: Double = size * 1.3, tracking: Double = 0.0, features: String? = null) =
+    TextStyle(fontFamily = Sans, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = tracking.sp,
               fontFeatureSettings = features)
 
 private val PassTypography = Typography(
-    displayLarge = style(44.0, FontWeight.SemiBold, line = 52.0, tracking = -0.6, family = Serif),
-    displayMedium = style(38.0, FontWeight.SemiBold, line = 46.0, tracking = -0.5, family = Serif),
-    displaySmall = style(32.0, FontWeight.SemiBold, line = 40.0, tracking = -0.4, family = Serif),
-    headlineLarge = style(28.0, FontWeight.SemiBold, line = 34.0, tracking = -0.3, family = Serif),
-    headlineMedium = style(24.0, FontWeight.SemiBold, line = 30.0, tracking = -0.25, family = Serif),
-    headlineSmall = style(21.0, FontWeight.SemiBold, line = 27.0, tracking = -0.2, family = Serif),
-    titleLarge = style(18.0, FontWeight.SemiBold, tracking = -0.2), titleMedium = style(16.0, FontWeight.SemiBold, tracking = -0.1),
+    displayLarge = style(40.0, FontWeight.Bold, line = 48.0, tracking = -0.5),
+    displayMedium = style(34.0, FontWeight.Bold, line = 42.0, tracking = -0.4),
+    displaySmall = style(30.0, FontWeight.Bold, line = 38.0, tracking = -0.3),
+    headlineLarge = style(26.0, FontWeight.SemiBold, line = 32.0, tracking = -0.2),
+    headlineMedium = style(22.0, FontWeight.SemiBold, line = 28.0, tracking = -0.1),
+    headlineSmall = style(20.0, FontWeight.SemiBold, line = 26.0),
+    titleLarge = style(18.0, FontWeight.SemiBold), titleMedium = style(16.0, FontWeight.SemiBold),
     titleSmall = style(14.0, FontWeight.Medium), bodyLarge = style(15.0, FontWeight.Normal), bodyMedium = style(14.0, FontWeight.Normal),
     bodySmall = style(13.0, FontWeight.Normal), labelLarge = style(15.0, FontWeight.Medium),
     labelMedium = style(13.0, FontWeight.Medium, features = "tnum"),

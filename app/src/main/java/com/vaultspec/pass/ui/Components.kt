@@ -98,7 +98,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -539,7 +538,7 @@ fun PassField(
     var reveal by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val p = Palette
-    val style = MaterialTheme.typography.bodyLarge.copy(color = p.text, fontFamily = if (monospace) FontFamily.Monospace else null)
+    val style = MaterialTheme.typography.bodyLarge.copy(color = p.text, fontFamily = if (monospace) PlexMono else null)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = if (focused) p.text else p.muted, modifier = Modifier.padding(start = Space.lg))
         Row(Modifier.fillMaxWidth().height(ControlSize.large).clip(Pill).background(p.surface)
@@ -576,7 +575,7 @@ fun FormRow(
     val p = Palette
     var reveal by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    val style = MaterialTheme.typography.bodyLarge.copy(color = p.text, fontFamily = if (monospace || (secret && reveal)) FontFamily.Monospace else null)
+    val style = MaterialTheme.typography.bodyLarge.copy(color = p.text, fontFamily = if (monospace || (secret && reveal)) PlexMono else null)
     Row(modifier.fillMaxWidth().padding(start = Space.lg, end = Space.sm, top = Space.md, bottom = Space.md), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Column(Modifier.weight(1f)) {
@@ -740,7 +739,7 @@ fun passwordAnnotated(password: String): AnnotatedString {
     }
 }
 
-val MonoStyle: TextStyle @Composable get() = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace)
+val MonoStyle: TextStyle @Composable get() = MaterialTheme.typography.bodyLarge.copy(fontFamily = PlexMono, fontFeatureSettings = "tnum")
 
 // ─── Password strength and generator ─────────────────────────────────────────
 

@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vaultspec.pass.data.OrgInvite
@@ -130,7 +129,7 @@ fun JoinOrgSheet(store: PassStore, invite: OrgInvite, onDismiss: () -> Unit) {
         Column(Modifier.padding(horizontal = Space.xl, vertical = Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
             if (accepted) {
                 Text("Someone at ${invite.org_name} now confirms you. They may ask you to read out your fingerprint:", style = MaterialTheme.typography.bodyMedium)
-                SelectionContainer { Text(store.myFingerprint, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace)) }
+                SelectionContainer { Text(store.myFingerprint, style = MaterialTheme.typography.titleMedium.copy(fontFamily = PlexMono)) }
                 Text("Your work vaults appear here once they have. We'll email you too.", style = MaterialTheme.typography.bodyMedium, color = Palette.muted)
                 PrimaryButton("Done", onDismiss)
             } else {
