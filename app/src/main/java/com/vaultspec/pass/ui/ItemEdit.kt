@@ -84,7 +84,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -520,7 +519,7 @@ fun ItemEditScreen(store: PassStore, item: Item?, type: ItemType, codeLink: Stri
                             FormRow(v.key, v.value, { update(v.copy(value = it)) }, placeholder = "value", secret = v.secret, monospace = true,
                                     labelEditor = {
                                         BasicTextField(v.key, { update(v.copy(key = it.trim())) }, singleLine = true, cursorBrush = SolidColor(Accent),
-                                                       textStyle = MaterialTheme.typography.labelMedium.copy(color = colors.muted, fontFamily = FontFamily.Monospace),
+                                                       textStyle = MaterialTheme.typography.labelMedium.copy(color = colors.muted, fontFamily = PlexMono),
                                                        decorationBox = { inner -> if (v.key.isEmpty()) Text("NAME", style = MaterialTheme.typography.labelMedium, color = colors.faint); inner() },
                                                        modifier = Modifier.fillMaxWidth())
                                     }) {
