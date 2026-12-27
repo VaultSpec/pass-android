@@ -29,11 +29,7 @@ import com.vaultspec.pass.data.RemoteTeam
 import com.vaultspec.pass.data.ReportedEvent
 import com.vaultspec.pass.data.TeamKeyChange
 import com.vaultspec.pass.data.VaultKeyChange
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -47,19 +43,21 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import me.vaultspec.pass.core.ApiCallException
+import me.vaultspec.pass.core.PassApi
+import me.vaultspec.pass.core.SessionKeeper
 
 /**
- * Client for the VaultSpec Pass API (FE/spec/api.md), plus the few VaultSpec Cloud calls Pass needs
- * (accounts live there). Refreshes the Pass access token once on 401.
+ * Client for the VaultSpec Pass API (spec/api.md), plus the few VaultSpec Cloud calls Pass needs (accounts live
+ * there). The transport is pass-core's: HTTPS, the session's tokens (refreshed once on 401, one refresh at a time)
+ * and reading errors. This class keeps the app's typed calls on top.
  */
 class ApiClient(
-    private val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/'),
-    private val cloudBaseUrl: String = BuildConfig.CLOUD_BASE_URL.trimEnd('/'),
-    private val onRefreshTokenChange: (String?) -> Unit,
+    baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/'),
+    cloudBaseUrl: String = BuildConfig.CLOUD_BASE_URL.trimEnd('/'),
+    /** The refresh token kept from the last session, if any. */
+    refreshToken: String? = null,
+    onRefreshTokenChange: (String?) -> Unit,
 ) {
     class ApiException(val status: Int, val code: String, message: String, val currentVersion: Int? = null) : Exception(message) {
         companion object {
@@ -70,37 +68,22 @@ class ApiClient(
 
     @Serializable private data class ErrorBody(val error: String, val message: String)
 
-    private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
-    /** Files go straight to and from the storage bucket, which can take a while on a phone connection. */
-    private val files = http.newBuilder().callTimeout(5, TimeUnit.MINUTES).readTimeout(60, TimeUnit.SECONDS).build()
     /** Fields without a value are left out: servers refuse ones they don't know. */
     private val json = Json(VSP.json) { explicitNulls = false }
-    private val refreshLock = Mutex()
-    private var accessToken: String? = null
-    @Volatile var refreshToken: String? = null
-        private set
+    private val core = PassApi(baseUrl, cloudBaseUrl, "Android", refreshToken, object : SessionKeeper {
+        override fun refreshTokenChanged(token: String?) = onRefreshTokenChange(token)
+    })
 
-    fun restore(refreshToken: String?) { this.refreshToken = refreshToken }
+    val refreshToken: String? get() = core.refreshToken()
 
-    fun adopt(session: SessionResponse) {
-        accessToken = session.access_token
-        setRefresh(session.refresh_token)
-    }
+    fun adopt(session: SessionResponse) = core.adopt(session.access_token, session.refresh_token)
 
-    fun clear() {
-        accessToken = null
-        setRefresh(null)
-    }
-
-    private fun setRefresh(token: String?) {
-        refreshToken = token
-        onRefreshTokenChange(token)
-    }
+    fun clear() = core.clear()
 
     // ─── VaultSpec Cloud (accounts) ──────────────────────────────────────────
 
     suspend fun cloudRegister(email: String, password: String) {
-        send("POST", "/v1/auth/register", obj { put("email", email); put("password", password) }, null, cloudBaseUrl)
+        send("POST", "/v1/auth/register", obj { put("email", email); put("password", password) }, null, cloud = true)
     }
 
     /** What Cloud wants after the account password. */
@@ -122,7 +105,7 @@ class ApiClient(
         val reply = send("POST", "/v1/auth/login", obj {
             put("email", email); put("password", password); put("app", "pass")
             if (approval) { put("approval", true); put("device", "android") }
-        }, null, cloudBaseUrl)
+        }, null, cloud = true)
         val body = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull()
         fun str(key: String) = body?.get(key)?.jsonPrimitive?.contentOrNull
         return when (str("status")) {
@@ -142,7 +125,7 @@ class ApiClient(
      * Throws "approval_denied" (401) or "approval_expired" (410).
      */
     suspend fun cloudApproval(id: String, pollToken: String): CloudTokens? {
-        val reply = send("POST", "/v1/auth/approval", obj { put("id", id); put("pollToken", pollToken) }, null, cloudBaseUrl)
+        val reply = send("POST", "/v1/auth/approval", obj { put("id", id); put("pollToken", pollToken) }, null, cloud = true)
         val body = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull() ?: throw badResponse()
         fun str(key: String) = body[key]?.jsonPrimitive?.contentOrNull
         if (str("status") != "approved") return null
@@ -152,21 +135,21 @@ class ApiClient(
     private fun badResponse() = ApiException(200, "bad_response", "VaultSpec Cloud sent a response this version can't read.")
 
     suspend fun cloudVerify(email: String, password: String, code: String): CloudTokens = decode(serializer(),
-        send("POST", "/v1/auth/login/verify", obj { put("email", email); put("password", password); put("code", code); put("device", "android") }, null, cloudBaseUrl))
+        send("POST", "/v1/auth/login/verify", obj { put("email", email); put("password", password); put("code", code); put("device", "android") }, null, cloud = true))
 
     suspend fun cloudRefresh(refreshToken: String): CloudTokens = decode(serializer(),
-        send("POST", "/v1/auth/refresh", obj { put("refreshToken", refreshToken) }, null, cloudBaseUrl))
+        send("POST", "/v1/auth/refresh", obj { put("refreshToken", refreshToken) }, null, cloud = true))
 
     suspend fun cloudLogout(refreshToken: String) {
-        send("POST", "/v1/auth/logout", obj { put("refreshToken", refreshToken) }, null, cloudBaseUrl)
+        send("POST", "/v1/auth/logout", obj { put("refreshToken", refreshToken) }, null, cloud = true)
     }
 
     suspend fun cloudVerifyPassword(accessToken: String, password: String) {
-        send("POST", "/v1/account/verify-password", obj { put("password", password) }, accessToken, cloudBaseUrl)
+        send("POST", "/v1/account/verify-password", obj { put("password", password) }, accessToken, cloud = true)
     }
 
     suspend fun cloudChangePassword(accessToken: String, current: String, new: String): CloudTokens = decode(serializer(),
-        send("POST", "/v1/account/password", obj { put("currentPassword", current); put("newPassword", new) }, accessToken, cloudBaseUrl))
+        send("POST", "/v1/account/password", obj { put("currentPassword", current); put("newPassword", new) }, accessToken, cloud = true))
 
     // ─── Pass accounts ───────────────────────────────────────────────────────
 
@@ -346,10 +329,9 @@ class ApiClient(
 
     /** Have I Been Pwned's list of leaked password hashes that start with [prefix] (five characters), padded so its size says nothing. */
     suspend fun pwnedRange(prefix: String): String = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url("https://api.pwnedpasswords.com/range/$prefix").header("Add-Padding", "true").build()
         try {
-            http.newCall(request).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else throw IOException() }
-        } catch (e: IOException) {
+            core.download("https://api.pwnedpasswords.com/range/$prefix", mapOf("Add-Padding" to "true"), 1uL shl 20).decodeToString()
+        } catch (e: ApiCallException) {
             throw ApiException(0, "breach_check", "Have I Been Pwned couldn't be reached. Try again later.")
         }
     }
@@ -411,21 +393,12 @@ class ApiClient(
     suspend fun storageUsage(): StorageUsage = decode(serializer(), authorized("GET", "/attachments/usage", null))
 
     /** PUTs encrypted bytes to a presigned bucket URL, with exactly the headers the API gave. No Authorization. */
-    suspend fun upload(url: String, headers: Map<String, String>, blob: ByteArray) = withContext(Dispatchers.IO) {
-        val type = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: "application/octet-stream"
-        val request = Request.Builder().url(url).put(blob.toRequestBody(type.toMediaType()))
-            .apply { headers.forEach { (k, v) -> if (!k.equals("Content-Type", true)) header(k, v) } }.build()
-        val response = try { files.newCall(request).execute() } catch (e: IOException) { throw ApiException.offline }
-        response.use { if (!it.isSuccessful) throw ApiException(it.code, "upload_failed", "The file couldn't be uploaded (${it.code}). Try again.") }
+    suspend fun upload(url: String, headers: Map<String, String>, blob: ByteArray) {
+        io { core.upload(url, headers, blob) }
     }
 
-    suspend fun download(url: String): ByteArray = withContext(Dispatchers.IO) {
-        val response = try { files.newCall(Request.Builder().url(url).build()).execute() } catch (e: IOException) { throw ApiException.offline }
-        response.use {
-            if (!it.isSuccessful) throw ApiException(it.code, "download_failed", "The file couldn't be downloaded (${it.code}). Try again.")
-            it.body?.bytes() ?: ByteArray(0)
-        }
-    }
+    suspend fun download(url: String): ByteArray =
+        io { core.download(url, emptyMap(), (VSP.ATTACHMENT_MAX_BYTES + VSP.ATTACHMENT_OVERHEAD).toULong()) }
 
     // ─── Transport ───────────────────────────────────────────────────────────
 
@@ -433,7 +406,7 @@ class ApiClient(
         json.encodeToString(JsonObject.serializer(), buildJsonObject(build))
 
     private suspend inline fun <reified T> call(method: String, path: String, body: JsonObject): T =
-        decode(serializer(), send(method, path, json.encodeToString(JsonObject.serializer(), body), null))
+        decode(serializer(), io { core.openCall(method, path, json.encodeToString(JsonObject.serializer(), body)) })
 
     private fun <T> decode(serializer: KSerializer<T>, text: String): T = try {
         json.decodeFromString(serializer, text)
@@ -441,48 +414,24 @@ class ApiClient(
         throw ApiException(200, "bad_response", "VaultSpec Pass sent a response this version can't read.")
     }
 
-    private suspend fun authorized(method: String, path: String, body: String?): String {
-        if (accessToken == null) refresh(null)
-        return try {
-            send(method, path, body, accessToken)
-        } catch (e: ApiException) {
-            if (e.code != "unauthorized") throw e
-            refresh(accessToken)
-            send(method, path, body, accessToken)
-        }
+    private suspend fun authorized(method: String, path: String, body: String?): String = io { core.call(method, path, body) }
+
+    /** A Pass call without the session, or a VaultSpec Cloud call ([cloud]) with a Cloud token when it needs one. */
+    private suspend fun send(method: String, path: String, body: String?, token: String?, cloud: Boolean = false): String = io {
+        if (cloud) core.cloudCall(method, path, body, token) else core.openCall(method, path, body)
     }
 
-    private suspend fun refresh(stale: String?) = refreshLock.withLock {
-        if (accessToken != null && accessToken != stale) return@withLock  // another call already refreshed
-        val token = refreshToken ?: throw ApiException.signedOut
+    /** Off the main thread, with the core's errors as this app's. */
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
         try {
-            val tokens: Tokens = decode(serializer(), send("POST", "/auth/refresh",
-                json.encodeToString(JsonObject.serializer(), buildJsonObject { put("refresh_token", token) }), null))
-            accessToken = tokens.access_token
-            setRefresh(tokens.refresh_token)
-        } catch (e: ApiException) {
-            if (e.status == 401) { clear(); throw ApiException.signedOut }
-            throw e
-        }
-    }
-
-    private suspend fun send(method: String, path: String, body: String?, token: String?, base: String = baseUrl): String = withContext(Dispatchers.IO) {
-        val requestBody = body?.toRequestBody("application/json".toMediaType())
-        val request = Request.Builder().url(base + path)
-            .method(method, requestBody ?: if (method in setOf("POST", "PUT", "PATCH")) "".toRequestBody() else null)
-            .header("Accept", "application/json")
-            .apply { token?.let { header("Authorization", "Bearer $it") } }
-            .build()
-        val response = try { http.newCall(request).execute() } catch (e: IOException) { throw ApiException.offline }
-        response.use {
-            val text = it.body?.string().orEmpty()
-            if (!it.isSuccessful) {
-                val parsed = runCatching { json.decodeFromString(ErrorBody.serializer(), text) }.getOrNull()
-                throw ApiException(it.code, parsed?.error ?: "http_${it.code}",
-                    parsed?.message ?: "Something went wrong (${it.code}). Try again.",
-                    it.header("X-Current-Version")?.toIntOrNull())
+            block()
+        } catch (e: ApiCallException) {
+            throw when (e) {
+                is ApiCallException.Offline -> ApiException.offline
+                is ApiCallException.SignedOut -> ApiException.signedOut
+                is ApiCallException.Server -> ApiException(e.status.toInt(), e.code, e.reason, e.currentVersion?.toInt())
+                is ApiCallException.BadResponse -> ApiException(200, "bad_response", "VaultSpec sent a response this version can't read.")
             }
-            text
         }
     }
 }

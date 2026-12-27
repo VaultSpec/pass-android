@@ -79,7 +79,7 @@ class PassStore(context: Context) {
     private val local = LocalStore(context)
     /** Decrypted copies of attachments, so other apps can open them. Emptied whenever the vault locks. */
     private val openedFiles = File(context.cacheDir, "attachments").also { it.deleteRecursively() }
-    val api = ApiClient(onRefreshTokenChange = { local.saveRefreshToken(it) })
+    val api = ApiClient(refreshToken = local.loadRefreshToken(), onRefreshTokenChange = { local.saveRefreshToken(it) })
 
     // Internal, not private: Sharing.kt uses them
     internal var account: AccountKeys? = local.loadAccount()
@@ -168,7 +168,6 @@ class PassStore(context: Context) {
         get() = local.autoLockSeconds
         set(value) { local.autoLockSeconds = value }
 
-    init { api.restore(local.loadRefreshToken()) }
 
     private val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
 

@@ -3,6 +3,8 @@ package com.vaultspec.pass
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.vaultspec.pass.crypto.VSP
 import com.vaultspec.pass.crypto.VSPOrg
+import com.vaultspec.pass.net.ApiClient
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,5 +60,14 @@ class CoreOnDeviceTest {
         val forged = create.copy(args = listOf("2", VSPOrg.keyHash(public)))
         val failure = assertThrows(VSPOrg.LogException::class.java) { VSPOrg.verify(listOf(forged), listOf(public)) }
         assertEquals("signature", failure.code)
+    }
+
+    /** The core's HTTPS (its own TLS and root certificates) on the device, against real servers. Needs the network. */
+    @Test fun httpsOnTheDevice() = runBlocking {
+        val api = ApiClient(refreshToken = "not-a-real-refresh-token-0000000000") {}
+        assertTrue(api.pwnedRange("21BD1").lines().any { it.contains(':') })
+        val refused = assertThrows(ApiClient.ApiException::class.java) { runBlocking { api.storageUsage() } }
+        assertEquals(ApiClient.ApiException.signedOut.message, refused.message)
+        assertEquals(null, api.refreshToken)
     }
 }
