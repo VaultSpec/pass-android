@@ -32,6 +32,13 @@ val accountLib: File = rootProject.file("local.properties").takeIf { it.exists()
             }
         }
     }
+// VaultSpec Pass core: the Rust library every native Pass app shares (protocol, crypto, sync), with its Kotlin
+// bindings. For now a local build, from pass-core's scripts/android.sh: passcore.lib.dir in local.properties
+// (pass-core/dist/android/vaultspec-pass-core).
+val passCoreLib: File = rootProject.file("local.properties").takeIf { it.exists() }
+    ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
+    ?.getProperty("passcore.lib.dir")?.let(::File)
+    ?: error("Set passcore.lib.dir in local.properties to a build of pass-core for Android (scripts/android.sh)")
 
 android {
     namespace = "com.vaultspec.pass"
@@ -43,6 +50,7 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "1.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Production by default, debug builds too. Override with -PapiBaseUrl / -PcloudBaseUrl, or in debug builds
         // with api.base.url / cloud.base.url in local.properties (emulator: http://10.0.2.2:8000 and :8080).
@@ -85,6 +93,11 @@ android {
 
     sourceSets["main"].kotlin.directories.add(accountLib.resolve("src/main/kotlin").path)
     sourceSets["main"].jniLibs.directories.add(accountLib.resolve("src/main/jniLibs").path)
+    sourceSets["main"].kotlin.directories.add(passCoreLib.resolve("src/main/kotlin").path)
+    sourceSets["main"].jniLibs.directories.add(passCoreLib.resolve("src/main/jniLibs").path)
+
+    // Unit tests run on the computer, so they load the core built for it
+    testOptions.unitTests.all { it.systemProperty("jna.library.path", passCoreLib.resolve("host").path) }
 
     packaging {
         resources {
@@ -132,7 +145,7 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("com.google.zxing:core:3.5.3")
 
-    // Argon2id, ML-KEM, ML-DSA, Ed25519, X25519, HKDF, SHA-3
+    // Passkeys (P-256) and SSH keys, until they move onto pass-core like the rest of the protocol
     implementation("org.bouncycastle:bcprov-jdk18on:1.86")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -141,4 +154,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.17.0@aar")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("net.java.dev.jna:jna:5.17.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

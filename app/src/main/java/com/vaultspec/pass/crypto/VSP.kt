@@ -1,45 +1,41 @@
 package com.vaultspec.pass.crypto
 
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.Base64
-import javax.crypto.AEADBadTagException
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import org.bouncycastle.crypto.agreement.X25519Agreement
-import org.bouncycastle.crypto.digests.SHA256Digest
-import org.bouncycastle.crypto.digests.SHA3Digest
-import org.bouncycastle.crypto.digests.SHAKEDigest
-import org.bouncycastle.crypto.generators.Argon2BytesGenerator
-import org.bouncycastle.crypto.generators.HKDFBytesGenerator
-import org.bouncycastle.crypto.kems.MLKEMExtractor
-import org.bouncycastle.crypto.kems.MLKEMGenerator
-import org.bouncycastle.crypto.params.Argon2Parameters
-import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
-import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
-import org.bouncycastle.crypto.params.HKDFParameters
-import org.bouncycastle.crypto.params.MLDSAParameters
-import org.bouncycastle.crypto.params.MLDSAPrivateKeyParameters
-import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters
-import org.bouncycastle.crypto.params.MLKEMParameters
-import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
-import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
-import org.bouncycastle.crypto.params.ParametersWithRandom
-import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
-import org.bouncycastle.crypto.params.X25519PublicKeyParameters
-import org.bouncycastle.crypto.signers.Ed25519Signer
-import org.bouncycastle.crypto.signers.MLDSASigner
+import me.vaultspec.pass.core.ProtocolException
+import me.vaultspec.pass.core.VspEnvelope
+import me.vaultspec.pass.core.VspPrivateKeys
+import me.vaultspec.pass.core.VspPublicKeys
+import me.vaultspec.pass.core.VspSignature
+import me.vaultspec.pass.core.VspWrappedKey
+import me.vaultspec.pass.core.vspDecryptAttachment
+import me.vaultspec.pass.core.vspEncryptAttachment
+import me.vaultspec.pass.core.vspFingerprint
+import me.vaultspec.pass.core.vspHkdf
+import me.vaultspec.pass.core.vspMasterKey
+import me.vaultspec.pass.core.vspOpen
+import me.vaultspec.pass.core.vspPublicKeys
+import me.vaultspec.pass.core.vspRecoveryKeyFromText
+import me.vaultspec.pass.core.vspRecoveryKeyText
+import me.vaultspec.pass.core.vspSeal
+import me.vaultspec.pass.core.vspSign
+import me.vaultspec.pass.core.vspUnwrapVaultKey
+import me.vaultspec.pass.core.vspVerify
+import me.vaultspec.pass.core.vspWrapVaultKey
+import me.vaultspec.pass.core.vspXwingDecapsulate
+import me.vaultspec.pass.core.vspXwingEncapsulate
+import me.vaultspec.pass.core.vspXwingPublicKey
 
 /**
  * VaultSpec Pass protocol v1, as specified in FE/spec/protocol.md.
  *
- * Mirrors the reference implementation (BE/shared/vaultspec_shared/protocol.py) step by step;
- * the unit tests check every value in FE/spec/test-vectors.json and the official X-Wing vectors.
+ * The cryptography is pass-core's (the Rust library every native Pass app shares), so this app and the others stay
+ * byte-compatible; this object keeps the app's own types around it. The unit tests check every value in
+ * spec/test-vectors.json and the official X-Wing vectors.
  */
 object VSP {
     const val VERSION = 1
@@ -53,6 +49,19 @@ object VSP {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun randomBytes(count: Int) = ByteArray(count).also { random.nextBytes(it) }
+
+    /** The core's errors as this app's own. */
+    internal inline fun <T> core(block: () -> T): T = try {
+        block()
+    } catch (e: ProtocolException.Decrypt) {
+        throw DecryptionException()
+    } catch (e: ProtocolException.Unsupported) {
+        throw UnsupportedException()
+    } catch (e: ProtocolException.InvalidRecoveryKey) {
+        throw InvalidRecoveryKeyException()
+    } catch (e: ProtocolException.Invalid) {
+        throw IllegalArgumentException(e.reason)
+    }
 
     // ─── Encoding ────────────────────────────────────────────────────────────
 
@@ -75,20 +84,11 @@ object VSP {
     /** Argon2id. Slow and memory-hard on purpose: call off the main thread. */
     fun masterKey(password: String, salt: ByteArray, params: KdfParams): ByteArray {
         if (params.alg != "argon2id") throw UnsupportedException()
-        val generator = Argon2BytesGenerator()
-        generator.init(
-            Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withVersion(Argon2Parameters.ARGON2_VERSION_13)
-                .withIterations(params.t).withMemoryAsKB(params.m).withParallelism(params.p).withSalt(salt).build()
-        )
-        return ByteArray(32).also { generator.generateBytes(normalize(password), it) }
+        return core { vspMasterKey(password, salt, params.m.toUInt(), params.t.toUInt(), params.p.toUInt()) }
     }
 
     /** HKDF-SHA256 with an empty salt (RFC 5869 then uses 32 zero bytes). */
-    fun hkdf(ikm: ByteArray, info: String, length: Int = 32): ByteArray {
-        val generator = HKDFBytesGenerator(SHA256Digest())
-        generator.init(HKDFParameters(ikm, null, info.toByteArray()))
-        return ByteArray(length).also { generator.generateBytes(it, 0, length) }
-    }
+    fun hkdf(ikm: ByteArray, info: String): ByteArray = vspHkdf(ikm, info)
 
     fun authKey(masterKey: ByteArray) = hkdf(masterKey, "vsp:v1:auth")
     fun encKey(masterKey: ByteArray) = hkdf(masterKey, "vsp:v1:enc")
@@ -99,22 +99,14 @@ object VSP {
     @Serializable
     data class Envelope(val v: Int, val n: String, val c: String)
 
-    fun seal(key: ByteArray, plaintext: ByteArray, aad: String, nonce: ByteArray = randomBytes(12)): Envelope {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(aad.toByteArray())
-        return Envelope(VERSION, b64(nonce), b64(cipher.doFinal(plaintext)))
-    }
+    /** [nonce] is for test vectors only. */
+    fun seal(key: ByteArray, plaintext: ByteArray, aad: String, nonce: ByteArray? = null): Envelope =
+        core { vspSeal(key, plaintext, aad, nonce) }.let { Envelope(it.v.toInt(), it.n, it.c) }
 
     fun open(key: ByteArray, envelope: Envelope, aad: String): ByteArray {
         if (envelope.v != VERSION) throw UnsupportedException()
-        try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, unb64(envelope.n)))
-            cipher.updateAAD(aad.toByteArray())
-            return cipher.doFinal(unb64(envelope.c))
-        } catch (e: AEADBadTagException) {
-            throw DecryptionException()
+        return try {
+            core { vspOpen(key, VspEnvelope(envelope.v.toUInt(), envelope.n, envelope.c), aad) }
         } catch (e: IllegalArgumentException) {
             throw DecryptionException()
         }
@@ -125,23 +117,12 @@ object VSP {
     const val ATTACHMENT_OVERHEAD = 1 + 12 + 16
     const val ATTACHMENT_MAX_BYTES = 25L * 1024 * 1024
 
-    fun encryptAttachment(fileKey: ByteArray, data: ByteArray, id: String, nonce: ByteArray = randomBytes(12)): ByteArray {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(fileKey, "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(AAD.attachment(id).toByteArray())
-        return byteArrayOf(1) + nonce + cipher.doFinal(data)
-    }
+    fun encryptAttachment(fileKey: ByteArray, data: ByteArray, id: String, nonce: ByteArray? = null): ByteArray =
+        core { vspEncryptAttachment(fileKey, data, id, nonce) }
 
     fun decryptAttachment(fileKey: ByteArray, blob: ByteArray, id: String): ByteArray {
         if (blob.size < ATTACHMENT_OVERHEAD || blob[0] != 1.toByte()) throw UnsupportedException()
-        try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(fileKey, "AES"), GCMParameterSpec(128, blob.copyOfRange(1, 13)))
-            cipher.updateAAD(AAD.attachment(id).toByteArray())
-            return cipher.doFinal(blob, 13, blob.size - 13)
-        } catch (e: AEADBadTagException) {
-            throw DecryptionException()
-        }
+        return core { vspDecryptAttachment(fileKey, blob, id) }
     }
 
     fun encryptJson(key: ByteArray, value: JsonObject, aad: String) =
@@ -160,54 +141,23 @@ object VSP {
         fun attachment(id: String) = "vsp:v1:attachment:$id"
     }
 
-    // ─── X-Wing (draft-connolly-cfrg-xwing-kem-11), built from ML-KEM-768 and X25519 ──
+    // ─── X-Wing (draft-connolly-cfrg-xwing-kem-11): ML-KEM-768 and X25519 ──
 
-    private val XWING_LABEL = byteArrayOf(0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c)
     const val XWING_PK_BYTES = 1216
     const val XWING_CT_BYTES = 1120
 
-    private class XWingKeys(val skM: MLKEMPrivateKeyParameters, val skX: X25519PrivateKeyParameters,
-                            val pkM: ByteArray, val pkX: ByteArray)
-
-    private fun xwingExpand(seed: ByteArray): XWingKeys {
-        require(seed.size == 32)
-        val expanded = ByteArray(96)
-        SHAKEDigest(256).apply { update(seed, 0, seed.size) }.doFinal(expanded, 0, 96)
-        val skM = MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, expanded.copyOfRange(0, 64))
-        val skX = X25519PrivateKeyParameters(expanded, 64)
-        return XWingKeys(skM, skX, skM.getPublicKeyParameters().encoded, skX.generatePublicKey().encoded)
-    }
-
-    private fun xwingCombine(ssM: ByteArray, ssX: ByteArray, ctX: ByteArray, pkX: ByteArray): ByteArray {
-        val digest = SHA3Digest(256)
-        for (part in listOf(ssM, ssX, ctX, pkX, XWING_LABEL)) digest.update(part, 0, part.size)
-        return ByteArray(32).also { digest.doFinal(it, 0) }
-    }
-
-    private fun x25519(private: X25519PrivateKeyParameters, public: ByteArray): ByteArray =
-        ByteArray(32).also { X25519Agreement().apply { init(private) }.calculateAgreement(X25519PublicKeyParameters(public, 0), it, 0) }
-
     /** The 32-byte seed is the private key; the public key is ML-KEM-768 pk ‖ X25519 pk. */
-    fun xwingPublicKey(seed: ByteArray): ByteArray = xwingExpand(seed).let { it.pkM + it.pkX }
+    fun xwingPublicKey(seed: ByteArray): ByteArray = core { vspXwingPublicKey(seed) }
 
     /** Returns (shared secret, ciphertext). */
     fun xwingEncapsulate(publicKey: ByteArray): Pair<ByteArray, ByteArray> {
         require(publicKey.size == XWING_PK_BYTES) { "bad X-Wing public key" }
-        val pkM = publicKey.copyOfRange(0, 1184)
-        val pkX = publicKey.copyOfRange(1184, 1216)
-        val ekX = X25519PrivateKeyParameters(random)
-        val ctX = ekX.generatePublicKey().encoded
-        val ssX = x25519(ekX, pkX)
-        val encapsulated = MLKEMGenerator(random).generateEncapsulated(MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, pkM))
-        return xwingCombine(encapsulated.secret, ssX, ctX, pkX) to (encapsulated.encapsulation + ctX)
+        return core { vspXwingEncapsulate(publicKey) }.let { it.secret to it.ciphertext }
     }
 
     fun xwingDecapsulate(seed: ByteArray, ciphertext: ByteArray): ByteArray {
         if (ciphertext.size != XWING_CT_BYTES) throw DecryptionException()
-        val keys = xwingExpand(seed)
-        val ctX = ciphertext.copyOfRange(1088, 1120)
-        val ssM = MLKEMExtractor(keys.skM).extractSecret(ciphertext.copyOfRange(0, 1088))
-        return xwingCombine(ssM, x25519(keys.skX, ctX), ctX, keys.pkX)
+        return core { vspXwingDecapsulate(seed, ciphertext) }
     }
 
     // ─── User keys and hybrid signatures ─────────────────────────────────────
@@ -216,13 +166,9 @@ object VSP {
     data class PrivateKeys(val xwing: ByteArray, val ed25519: ByteArray, val mldsa65: ByteArray) {
         fun toJson() = Serialized(VERSION, b64(xwing), b64(ed25519), b64(mldsa65))
 
-        fun publicKeys() = PublicKeys(
-            xwing = xwingPublicKey(xwing),
-            ed25519 = Ed25519PrivateKeyParameters(ed25519, 0).generatePublicKey().encoded,
-            mldsa65 = mldsaPrivate().getPublicKeyParameters().encoded,
-        )
+        fun publicKeys() = core { vspPublicKeys(core()) }.let { PublicKeys(it.xwing, it.ed25519, it.mldsa65) }
 
-        internal fun mldsaPrivate() = MLDSAPrivateKeyParameters(MLDSAParameters.ml_dsa_65, mldsa65)
+        internal fun core() = VspPrivateKeys(xwing, ed25519, mldsa65)
 
         override fun equals(other: Any?) = other is PrivateKeys &&
             xwing.contentEquals(other.xwing) && ed25519.contentEquals(other.ed25519) && mldsa65.contentEquals(other.mldsa65)
@@ -246,8 +192,9 @@ object VSP {
         val encoded: ByteArray get() = xwing + ed25519 + mldsa65
 
         /** First 16 bytes of SHA-256, as 32 hex characters in groups of 4. */
-        val fingerprint: String
-            get() = hex(MessageDigest.getInstance("SHA-256").digest(encoded).copyOf(16)).chunked(4).joinToString(" ")
+        val fingerprint: String get() = core { vspFingerprint(core()) }
+
+        internal fun core() = VspPublicKeys(xwing, ed25519, mldsa65)
 
         fun toJson() = Serialized(VERSION, b64(xwing), b64(ed25519), b64(mldsa65))
 
@@ -277,24 +224,12 @@ object VSP {
     data class Signature(val v: Int, val ed25519: String, val mldsa65: String)
 
     /** Hybrid signature: Ed25519 and ML-DSA-65 (empty context) over the same message. */
-    fun sign(keys: PrivateKeys, message: ByteArray): Signature {
-        val ed = Ed25519Signer().apply { init(true, Ed25519PrivateKeyParameters(keys.ed25519, 0)); update(message, 0, message.size) }
-            .generateSignature()
-        val ml = MLDSASigner().apply { init(true, ParametersWithRandom(keys.mldsaPrivate(), random)); update(message, 0, message.size) }
-            .generateSignature()
-        return Signature(VERSION, b64(ed), b64(ml))
-    }
+    fun sign(keys: PrivateKeys, message: ByteArray): Signature =
+        core { vspSign(keys.core(), message) }.let { Signature(it.v.toInt(), it.ed25519, it.mldsa65) }
 
     /** True only when BOTH signatures are valid. */
-    fun verify(keys: PublicKeys, message: ByteArray, signature: Signature): Boolean = runCatching {
-        if (signature.v != VERSION) return false
-        val edOk = Ed25519Signer().apply { init(false, Ed25519PublicKeyParameters(keys.ed25519, 0)); update(message, 0, message.size) }
-            .verifySignature(unb64(signature.ed25519))
-        val mlOk = MLDSASigner().apply {
-            init(false, MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, keys.mldsa65)); update(message, 0, message.size)
-        }.verifySignature(unb64(signature.mldsa65))
-        edOk && mlOk
-    }.getOrDefault(false)
+    fun verify(keys: PublicKeys, message: ByteArray, signature: Signature): Boolean =
+        signature.v == VERSION && vspVerify(keys.core(), message, VspSignature(signature.v.toUInt(), signature.ed25519, signature.mldsa65))
 
     // ─── Vault keys ──────────────────────────────────────────────────────────
 
@@ -302,37 +237,33 @@ object VSP {
     data class WrappedKey(val v: Int, val kem: String, val n: String, val c: String)
 
     /** X-Wing to the recipient, then AES-GCM under HKDF(shared secret), bound to vault and user. */
-    fun wrapVaultKey(vaultKey: ByteArray, recipient: PublicKeys, vault: String, user: String): WrappedKey {
-        val (secret, kem) = xwingEncapsulate(recipient.xwing)
-        val sealed = seal(hkdf(secret, "vsp:v1:vault-key"), vaultKey, AAD.vaultKey(vault, user))
-        return WrappedKey(VERSION, b64(kem), sealed.n, sealed.c)
-    }
+    fun wrapVaultKey(vaultKey: ByteArray, recipient: PublicKeys, vault: String, user: String): WrappedKey =
+        core { vspWrapVaultKey(recipient.xwing, vaultKey, vault, user) }.let(::wrapped)
 
     fun unwrapVaultKey(wrapped: WrappedKey, keys: PrivateKeys, vault: String, user: String): ByteArray {
-        val secret = runCatching { xwingDecapsulate(keys.xwing, unb64(wrapped.kem)) }.getOrElse { throw DecryptionException() }
-        return open(hkdf(secret, "vsp:v1:vault-key"), Envelope(wrapped.v, wrapped.n, wrapped.c), AAD.vaultKey(vault, user))
+        if (wrapped.v != VERSION) throw UnsupportedException()
+        return try {
+            core { vspUnwrapVaultKey(keys.core(), wrapped.core(), vault, user) }
+        } catch (e: IllegalArgumentException) {
+            throw DecryptionException()
+        }
     }
 
-    // ─── Recovery key ────────────────────────────────────────────────────────
+    internal fun wrapped(w: VspWrappedKey) = WrappedKey(w.v.toInt(), w.kem, w.n, w.c)
+    internal fun WrappedKey.core() = VspWrappedKey(v.toUInt(), kem, n, c)
+    internal fun Envelope.core() = VspEnvelope(v.toUInt(), n, c)
+    internal fun envelope(e: VspEnvelope) = Envelope(e.v.toInt(), e.n, e.c)
 
-    private const val BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+    // ─── Recovery key ────────────────────────────────────────────────────────
 
     /** 32 bytes → 52 base32 characters in groups of 4, e.g. "ABCD-EFGH-…". */
     fun recoveryKeyText(key: ByteArray): String {
         require(key.size == 32)
-        val bits = key.flatMap { b -> (7 downTo 0).map { (b.toInt() shr it) and 1 } } + listOf(0, 0, 0, 0)
-        val chars = bits.chunked(5).map { group -> BASE32[group.fold(0) { acc, bit -> acc shl 1 or bit }] }
-        return chars.chunked(4).joinToString("-") { it.joinToString("") }
+        return core { vspRecoveryKeyText(key) }
     }
 
     /** Accepts any case, spaces or dashes; rejects anything that isn't exactly 52 base32 characters. */
-    fun recoveryKeyFromText(text: String): ByteArray {
-        val chars = text.uppercase().filter { it != ' ' && it != '-' && it != '\n' }
-        if (chars.length != 52 || chars.any { it !in BASE32 }) throw InvalidRecoveryKeyException()
-        val bits = chars.flatMap { c -> val v = BASE32.indexOf(c); (4 downTo 0).map { (v shr it) and 1 } }
-        if (bits.takeLast(4).any { it != 0 }) throw InvalidRecoveryKeyException()
-        return ByteArray(32) { i -> bits.subList(i * 8, i * 8 + 8).fold(0) { acc, bit -> acc shl 1 or bit }.toByte() }
-    }
+    fun recoveryKeyFromText(text: String): ByteArray = core { vspRecoveryKeyFromText(text) }
 
     // ─── Accounts ────────────────────────────────────────────────────────────
 
