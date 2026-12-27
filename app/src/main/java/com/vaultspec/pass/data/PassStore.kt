@@ -11,6 +11,9 @@ import me.vaultspec.pass.core.ItemUse
 import me.vaultspec.pass.core.PassApp
 import me.vaultspec.pass.core.PassStep
 import me.vaultspec.pass.core.VaultRole
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -141,7 +144,8 @@ class PassStore(context: Context) {
     var isDemo = false
         private set
 
-    var email: String = (app.state() as? AppState.Locked)?.email ?: ""
+    /** The account as its owner sees it: its main VaultSpec address once it has a username. Compose state: it can change after a sync. */
+    var email: String by mutableStateOf((app.state() as? AppState.Locked)?.email ?: "")
         private set
     var pendingRecoveryKey: String? = null
         private set
@@ -462,6 +466,8 @@ class PassStore(context: Context) {
             try {
                 core { app.sync() }
                 _syncError.value = null
+                // The first sync since an account moved finds its VaultSpec address, shown in place of the old email
+                runCatching { core { app.accountInfo() } }.getOrNull()?.let { email = it.email }
                 rebuild()
                 if (twoStepIsOn()) { core { app.sync() }; rebuild() }
                 try {
