@@ -6,10 +6,8 @@ import com.vaultspec.pass.data.ItemLinks
 import com.vaultspec.pass.data.ItemPayload
 import com.vaultspec.pass.data.ItemType
 import com.vaultspec.pass.data.LinkPeriod
-import com.vaultspec.pass.data.RemoteLink
 import com.vaultspec.pass.data.VaultHealth
 import com.vaultspec.pass.data.asksAboutCodes
-import com.vaultspec.pass.data.sharedCopy
 import com.vaultspec.pass.ui.Strength
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -30,44 +28,18 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
-/** Links to one item and password health, against the vectors every app shares (spec/, protocol §9 and §10). */
+/** What goes into links to one item, and password health, against the vectors every app shares (spec/, protocol §9 and §10). */
 class ItemLinkTest {
     private val spec = File(System.getProperty("user.dir")).resolve("../spec").canonicalFile
     private fun load(name: String) = VSP.json.parseToJsonElement(spec.resolve(name).readText())
     private fun JsonObject.str(key: String) = getValue(key).jsonPrimitive.content
-    private fun envelope(o: JsonObject) = VSP.json.decodeFromJsonElement(VSP.Envelope.serializer(), o)
 
-    @Test fun matchesTheReference() {
-        val v = load("item-link-vectors.json").jsonObject
-        val id = v.str("link_id")
-        val secret = VSP.unb64(v.str("secret"))
-        val account = VSP.unb64(v.str("account_key"))
-        assertEquals(v.str("access"), VSP.b64(ItemLinks.access(secret)))
-        assertEquals(v.str("access_hash"), VSP.b64(ItemLinks.accessHash(secret)))
-        assertEquals(v.getValue("payload"), VSP.decryptJson(ItemLinks.key(secret), envelope(v.getValue("data").jsonObject), ItemLinks.aad(id)))
-        val remote = RemoteLink(id, "item", envelope(v.getValue("owner_box").jsonObject), once = false, views = 0, expires_at = "2027-01-01T00:00:00+00:00", status = "active")
-        val mine = ItemLinks.read(remote, account)
-        assertEquals(v.str("url"), mine.url)
-        assertEquals(v.getValue("owner").jsonObject.str("title"), mine.title)
-        assertNull("another account key can't read it", ItemLinks.read(remote, ByteArray(32)).url)
-        assertThrows(Exception::class.java) { VSP.open(ItemLinks.key(secret), envelope(v.getValue("data").jsonObject), ItemLinks.aad("other")) }
-    }
-
-    @Test fun leavesOutPasskeysFilesAndCodes() {
-        val p = ItemPayload(VSP.json.parseToJsonElement("""{"type":"login","title":"X","password":"p","favorite":true,
-            "totp":"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP","passkeys":[{"rp_id":"x"}],"attachments":[{"id":"a"}],
-            "fields":[{"id":"1","label":"Backup","kind":"totp","value":"JBSWY3DPEHPK3PXP"},{"id":"2","label":"Hint","kind":"text","value":"h"}]}""").jsonObject)
-        val plain = p.sharedCopy(false)
-        val full = p.sharedCopy(true)
-        assertEquals(setOf("type", "title", "password", "fields"), plain.fields.keys)
-        assertEquals(1, plain.fields.getValue("fields").jsonArray.size)
-        assertEquals(p.totp, full.totp)
-        assertEquals(2, full.fields.getValue("fields").jsonArray.size)
-        assertFalse("passkeys" in full.fields || "attachments" in full.fields)
+    @Test fun asksAboutCodesOnlyWhenThereAreSome() {
+        val p = ItemPayload(VSP.json.parseToJsonElement("""{"type":"login","title":"X","password":"p",
+            "totp":"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"}""").jsonObject)
         assertTrue(p.asksAboutCodes)
         val code = ItemPayload(JsonObject(mapOf("type" to JsonPrimitive("one_time_code"), "title" to JsonPrimitive(""), "totp" to JsonPrimitive("JBSWY3DPEHPK3PXP"))))
         assertFalse(code.asksAboutCodes)
-        assertEquals(code.totp, code.sharedCopy(false).totp)
     }
 
     @Test fun periodsAndAddresses() {

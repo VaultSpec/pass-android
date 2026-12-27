@@ -43,8 +43,8 @@ val accountLib = pinnedLibrary("account.lib.dir", "vaultspec-account", "vaultspe
 // VaultSpec Pass core: the Rust library every native Pass app shares (protocol, crypto, sync), from
 // github.com/VaultSpec/pass-core. Local build: passcore.lib.dir (pass-core/dist/android/vaultspec-pass-core,
 // from its scripts/android.sh).
-val passCoreLib = pinnedLibrary("passcore.lib.dir", "pass-core", "vaultspec-pass-core", "0.2.0",
-    "7dfc119c91438ab828a1027291d7516609f9d0906bd0ac6fd5fa2edad3f3868c")
+val passCoreLib = pinnedLibrary("passcore.lib.dir", "pass-core", "vaultspec-pass-core", "0.3.0",
+    "ff9194e915839a4b51447666d0001289eddcd6e7a99a9302e33c76ece19da263")
 
 android {
     namespace = "com.vaultspec.pass"

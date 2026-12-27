@@ -1,7 +1,6 @@
 package com.vaultspec.pass.data
 
 import com.vaultspec.pass.crypto.VSP
-import com.vaultspec.pass.crypto.VSPOrg
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import java.net.URI
@@ -9,159 +8,25 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.pow
 
-// ─── API bodies (FE/spec/api.md) ─────────────────────────────────────────────
-
-@Serializable
-data class AccountKeys(
-    val user_id: String,
-    val email: String,
-    val kdf: VSP.KdfParams,
-    val salt: String,
-    val public_keys: VSP.PublicKeys.Serialized,
-    val account_key_password: VSP.Envelope,
-    val private_keys: VSP.Envelope,
-    val key_version: Int,
-    /** "account": the VaultSpec account password unlocks the vault. "second_password": a separate one does. */
-    val unlock_mode: String = "account",
-) {
-    val usesSecondPassword get() = unlock_mode == "second_password"
-}
-
-@Serializable
-data class SessionResponse(val access_token: String, val refresh_token: String, val account: AccountKeys)
-
-@Serializable
-data class Tokens(val access_token: String, val refresh_token: String)
+// ─── What the server describes (FE/spec/api.md) ──────────────────────────────
 
 /** A VaultSpec Cloud sign-in (email + account password + emailed code). */
 @Serializable
 data class CloudTokens(val accessToken: String, val refreshToken: String, val email: String? = null)
 
-/** Pass's answer to a Cloud sign-in: a session, or "setup_required" the first time this account uses Pass. */
-@Serializable
-data class CloudSignIn(val status: String, val email: String, val session: SessionResponse? = null)
-
-@Serializable
-data class RemoteVault(
-    val id: String,
-    val role: String,
-    val metadata: VSP.Envelope? = null,
-    val wrapped_key: VSP.WrappedKey? = null,
-    val revision: Long,
-    val deleted: Boolean,
-    /** The vault key's version (protocol §8.1); missing (older servers and caches) means 1. */
-    val key_epoch: Int? = null,
-    /** Who gave you access, and their signature over the grant (§8.3). */
-    val added_by: String? = null,
-    val grant_signature: VSP.Signature? = null,
-    /** Admins only: invited people who now have Pass and are waiting for the vault key. */
-    val invites_ready: Int? = null,
-    /** Set for an organisation's vault; [kind] is then "shared" or "private". */
-    val org_id: String? = null,
-    val kind: String? = null,
-    /** Someone lost access and you can change its key (api.md "Changing a vault's key"). */
-    val needs_new_key: Boolean = false,
-    /** Your teams that can open it. With no [wrapped_key] of your own, that's the only way in. */
-    val teams: List<TeamRoute> = emptyList(),
-)
-
-@Serializable
-data class TeamRoute(val team_id: String, val team_epoch: Int, val role: String, val wrapped_key: VSP.WrappedKey, val added_by: String,
-                     val grant_signature: VSP.Signature? = null)
-
 /** A team you're in. [keys]: each version of its key still in use, wrapped for you. */
 @Serializable
-data class MyTeam(val id: String, val name: String, val role: String, val epoch: Int, val keys: Map<String, VSP.WrappedKey>)
-
-@Serializable
-data class RemoteTeam(val id: String, val name: String, val epoch: Int, val public: Map<String, String>, val members: List<Member>) {
-    @Serializable
-    data class Member(val user_id: String, val email: String, val role: String)
-}
-
-/** A team a vault is shared with. */
-@Serializable
-data class RemoteVaultTeam(val team_id: String, val name: String, val role: String, val team_epoch: Int, val added_by: String,
-                           val grant_signature: VSP.Signature? = null)
-
-@Serializable
-data class TeamVaultKey(val wrapped_key: VSP.WrappedKey, val team_epoch: Int, val grant_signature: VSP.Signature)
-
-/** Everything that used a vault's key, under a new one. */
-@Serializable
-data class VaultKeyChange(val from_epoch: Int, val metadata: VSP.Envelope, val members: Map<String, Member>, val teams: Map<String, TeamVaultKey>,
-                          val recovery_key: OrgRecoveryKey?, val items: Map<String, Item>) {
-    @Serializable
-    data class Member(val wrapped_key: VSP.WrappedKey, val key_version: Int, val grant_signature: VSP.Signature)
-    @Serializable
-    data class Item(val version: Int, val k: VSPOrg.ItemKey? = null, val data: VSPOrg.SealedItem? = null)
-}
-
-@Serializable
-data class TeamKeyChange(val entry: VSPOrg.Entry, val public: String, val recovery: Recovery, val members: Map<String, Member>) {
-    @Serializable
-    data class Recovery(val wrapped: VSP.WrappedKey, val epoch: Int)
-    @Serializable
-    data class Member(val wrapped: VSP.WrappedKey, val key_version: Int)
-}
-
-@Serializable
-data class RemoteItem(
-    val id: String,
-    val vault_id: String,
-    /** Version 1 (sealed with the vault key) or version 2 (its own key; protocol §8.2). */
-    val data: VSPOrg.SealedItem? = null,
-    val version: Int,
-    val revision: Long,
-    val deleted: Boolean,
-)
-
-@Serializable
-data class AttachmentUpload(val id: String, val upload_url: String, val upload_headers: Map<String, String> = emptyMap(), val expires_in: Int)
-
-@Serializable
-data class AttachmentDownload(val id: String, val download_url: String, val size: Long, val expires_in: Int)
+data class MyTeam(val id: String, val name: String, val role: String, val epoch: Int, val keys: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap())
 
 @Serializable
 data class StorageUsage(val used: Long, val limit: Long, val max_file_size: Long)
 
-@Serializable
-data class UserKeys(
-    val user_id: String,
-    val email: String,
-    val public_keys: VSP.PublicKeys.Serialized,
-    val public_keys_signature: VSP.Signature,
-    /** Goes up each time they replace their keys. */
-    val key_version: Int = 1,
-)
-
-@Serializable
-data class RemoteMember(val user_id: String, val email: String, val role: String, val added_by: String, val grant_signature: VSP.Signature? = null)
-
-@Serializable
-data class RemoteInvite(
-    val id: String, val email: String, val role: String, val invited_by: String, val expires_at: String,
-    /** Set once they've set up Pass. */
-    val user_id: String? = null,
-)
-
-@Serializable
-data class Members(val members: List<RemoteMember>, val invites: List<RemoteInvite> = emptyList(), val teams: List<RemoteVaultTeam> = emptyList())
-
-@Serializable
-data class SyncResult(val revision: Long, val full: Boolean, val vaults: List<RemoteVault>, val items: List<RemoteItem>,
-                      /** Every organisation you're in, each time (api.md "Organisations"); missing from older servers. */
-                      val orgs: List<RemoteOrg> = emptyList(),
-                      /** Everyone's apps can read version 2 items, so personal vaults use them too. */
-                      val personal_key_changes: Boolean = false,
-                      /** Where the next page of items starts; null on the last. */
-                      val next: String? = null)
 
 /** [role]: owner, admin, billing, auditor or member. [status]: waiting, active, suspended or removed. */
 @Serializable
 data class RemoteOrg(
     val id: String, val name: String, val logo: String? = null, val domains: List<String> = emptyList(), val role: String, val status: String,
-    val log_seq: Int, val log_head: String, val recovery_epoch: Int, val recovery_public: String? = null, val frozen: Boolean = false,
+    val log_seq: Int = 0, val log_head: String = "", val recovery_epoch: Int = 0, val recovery_public: String? = null, val frozen: Boolean = false,
     /** The teams you're in. */
     val teams: List<MyTeam> = emptyList(),
     /** Null from servers without policies. */
@@ -192,17 +57,6 @@ data class OrgInvite(val id: String, val org_id: String, val org_name: String, v
 
 @Serializable
 data class OrgPerson(val user_id: String, val email: String, val role: String, val status: String)
-
-@Serializable
-data class OrgLog(val entries: List<VSPOrg.Entry>, val keys: Map<String, VSP.PublicKeys.Serialized>)
-
-/** What an organisation's vault needs besides a personal one's fields. */
-data class OrgVaultFields(val org_id: String, val kind: String, val grant_signature: VSP.Signature, val recovery_key: OrgRecoveryKey)
-
-@Serializable
-data class OrgRecoveryKey(val wrapped: VSP.WrappedKey, val epoch: Int, val grant_signature: VSP.Signature)
-
-// ─── Decrypted model ─────────────────────────────────────────────────────────
 
 data class Item(val id: String, val vaultId: String, val version: Int, val payload: ItemPayload)
 

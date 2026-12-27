@@ -4,8 +4,13 @@ import android.content.Context
 import android.os.Build
 import com.vaultspec.pass.BuildConfig
 import com.vaultspec.pass.crypto.VSP
-import com.vaultspec.pass.crypto.VSPOrg
 import com.vaultspec.pass.net.ApiClient
+import me.vaultspec.pass.core.AppState
+import me.vaultspec.pass.core.CloudSignedIn
+import me.vaultspec.pass.core.ItemUse
+import me.vaultspec.pass.core.PassApp
+import me.vaultspec.pass.core.PassStep
+import me.vaultspec.pass.core.VaultRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.vaultspec.account.AccountClient
 import me.vaultspec.account.AccountException
@@ -36,8 +42,10 @@ import java.util.UUID
 import javax.crypto.Cipher
 
 /**
- * The app's state: who is signed in, whether the vault is unlocked, and the decrypted items.
- * Keys exist in memory only while unlocked; on disk there is only ciphertext (LocalStore).
+ * The app's state: who is signed in, whether the vault is unlocked, and the decrypted items, as the screens see it.
+ * pass-core ([PassApp]) does the work: the session, keys (in memory only while unlocked), the sealed cache, sharing,
+ * organisations and links. This class keeps the screens' view of it, and the VaultSpec account sign-in that comes
+ * before Pass's own.
  */
 class PassStore(context: Context) {
     sealed interface Phase {
@@ -79,19 +87,12 @@ class PassStore(context: Context) {
     private val local = LocalStore(context)
     /** Decrypted copies of attachments, so other apps can open them. Emptied whenever the vault locks. */
     private val openedFiles = File(context.cacheDir, "attachments").also { it.deleteRecursively() }
-    val api = ApiClient(refreshToken = local.loadRefreshToken(), onRefreshTokenChange = { local.saveRefreshToken(it) })
+    private val keyring = KeystoreKeyring(context)
+    /** pass-core: everything about Pass itself. */
+    val app: PassApp = CoreHost.open(context, keyring, local)
+    /** The older VaultSpec sign-in (email codes, the phone's approval) and Have I Been Pwned's ranges; no Pass session. */
+    val api = ApiClient(onRefreshTokenChange = {})
 
-    // Internal, not private: Sharing.kt uses them
-    internal var account: AccountKeys? = local.loadAccount()
-    private var cache = LocalStore.Cache()
-    internal var accountKey: ByteArray? = null
-    internal var privateKeys: VSP.PrivateKeys? = null
-    /** Sharing: what this device remembers about people's keys, and keys fetched this session. */
-    internal var keyPins: MutableMap<String, KeyPin>? = null
-    internal val fetchedKeys = mutableMapOf<String, Person>()
-    /** Organisations: what this device remembers of their signed records, and what's wrong with them. */
-    internal var orgPins: MutableMap<String, OrgPin>? = null
-    internal val orgProblems = mutableMapOf<String, String>()
     private val _orgs = MutableStateFlow<List<OrgInfo>>(emptyList())
     /** Organisations you're in (not those you were removed from). */
     val orgs: StateFlow<List<OrgInfo>> = _orgs
@@ -107,32 +108,21 @@ class PassStore(context: Context) {
     /** The last breach check, for this session only (Health.kt). */
     val breachCheck = MutableStateFlow<BreachCheck?>(null)
     internal fun dropOrgInvite(id: String) { _orgInvites.value = _orgInvites.value.filter { it.id != id } }
-    internal val prefs = context.getSharedPreferences("sharing", Context.MODE_PRIVATE)
-    internal fun remoteVault(id: String) = cache.vaults[id]
-    internal fun remoteItems(vaultId: String) = cache.items.values.filter { it.vault_id == vaultId }
-    /** Vault keys this device checked, why one couldn't be changed, and your teams' keys (VaultKeys.kt). */
-    internal var vaultPins: MutableMap<String, VaultPin>? = null
-    internal val keyProblems = mutableMapOf<String, String>()
-    internal val teamSeeds = mutableMapOf<String, ByteArray>()
-    internal var changingKeys = false
-    private var pendingSignUp: VSP.NewAccount? = null
     /** Email and account password between the password step and the emailed code. */
     private var pendingCredentials: Pair<String, String>? = null
-    private var pendingCloudAccess: String? = null
-    private var pendingSession: SessionResponse? = null
     /** VaultSpec accounts, version 2 (OPAQUE sign-in, keys made on the device): the Rust core through vaultspec-account. */
     private val accounts = AccountClient(BuildConfig.CLOUD_BASE_URL, app = "pass", device = "android")
     private var v2Check: Deferred<Boolean>? = null
-    /** The version 2 sign-in of this session: its account key opens Pass's key when the vault was sealed with an older password. */
-    private var v2: SignedIn? = null
     private var pendingTwoFactor: SignInResult.TwoFactorRequired? = null
     /** What Continue on the recovery kit does when it isn't Pass's own sign-up (the account's kit, after sign-up or the upgrade). */
     private var afterKit: (suspend () -> Unit)? = null
+    /** pass-core is in the middle of a sign-in (a second password, the previous one, or Pass's recovery kit). */
+    private var coreSignIn = false
     private val syncLock = Mutex()
     /** Outlives any screen: the sign-in screen disappears as soon as the vault unlocks. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val _phase = MutableStateFlow<Phase>(if (account == null) Phase.Welcome else Phase.Locked)
+    private val _phase = MutableStateFlow(restingPhase())
     val phase: StateFlow<Phase> = _phase.asStateFlow()
     private val _vaults = MutableStateFlow<List<VaultInfo>>(emptyList())
     val vaults: StateFlow<List<VaultInfo>> = _vaults.asStateFlow()
@@ -151,7 +141,7 @@ class PassStore(context: Context) {
     var isDemo = false
         private set
 
-    var email: String = account?.email ?: ""
+    var email: String = (app.state() as? AppState.Locked)?.email ?: ""
         private set
     var pendingRecoveryKey: String? = null
         private set
@@ -161,15 +151,17 @@ class PassStore(context: Context) {
     /** Null until checked: whether Cloud has version 2 accounts on (sign-up then takes a username). */
     private val _accountsV2 = MutableStateFlow<Boolean?>(null)
     val accountsV2: StateFlow<Boolean?> = _accountsV2.asStateFlow()
-    val fingerprint get() = account?.public_keys?.keys()?.fingerprint ?: ""
-    val usesSecondPassword get() = account?.usesSecondPassword == true
+    /** Your own key's fingerprint, for comparing with what others see; empty while locked. */
+    var fingerprint: String = ""
+        private set
+    val usesSecondPassword get() = (app.state() as? AppState.Locked)?.secondPassword ?: secondPassword
+    private var secondPassword = false
     val biometricsEnabled get() = local.biometricsEnabled
     var autoLockSeconds: Int
         get() = local.autoLockSeconds
         set(value) { local.autoLockSeconds = value }
 
-
-    private val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+    private fun restingPhase(): Phase = if (app.state() is AppState.SignedOut) Phase.Welcome else Phase.Locked
 
     // ─── VaultSpec account: email + account password + emailed code ──────────
 
@@ -242,9 +234,11 @@ class PassStore(context: Context) {
     }
 
     private suspend fun finishSignInV2(signedIn: SignedIn, password: String) {
-        v2 = signedIn
         local.accountV2 = true
-        finishSignIn(CloudTokens(signedIn.session.accessToken, signedIn.session.refreshToken), password)
+        // Pass's key as the account keeps it: opens the vault after the password was changed elsewhere
+        val passKey = runCatching { accounts.productKey(signedIn, "pass") }.getOrNull()
+        finishSignIn(CloudTokens(signedIn.session.accessToken, signedIn.session.refreshToken), password,
+                     me.vaultspec.pass.core.AccountKeys(signedIn.account.id, signedIn.accountKey, passKey))
     }
 
     private fun startSignIn(login: ApiClient.CloudLogin, email: String, password: String) {
@@ -312,84 +306,28 @@ class PassStore(context: Context) {
 
     /** The old sign-in is done. With version 2 on, the account moves to it now, with the password just checked. */
     private suspend fun afterOldSignIn(cloud: CloudTokens, password: String) {
-        if (!checkAccounts()) return finishSignIn(cloud, password)
+        if (!checkAccounts()) return finishSignIn(cloud, password, null)
         val session = AccountSession(cloud.accessToken, cloud.refreshToken)
         val up = accounts.upgrade(session, password)
         local.accountV2 = true
-        v2 = SignedIn(session, up.account, up.accountKey)
-        showAccountKit(up.recoveryKey) { finishSignIn(cloud, password) }
+        showAccountKit(up.recoveryKey) { finishSignIn(cloud, password, me.vaultspec.pass.core.AccountKeys(up.account.id, up.accountKey, null)) }
     }
 
-    /** After the second step (a code or the phone's approval): a Pass session, then the vault. */
-    private suspend fun finishSignIn(cloud: CloudTokens, password: String) {
-        local.saveCloudRefreshToken(cloud.refreshToken)
-        val result = api.signIn(cloud.accessToken, deviceName)
-        this.email = result.email
-        val session = result.session
-        if (session == null) {
-            // First time this account uses Pass: make the keys with the account password
-            val created = withContext(Dispatchers.Default) { VSP.createAccount(result.email, password) }
-            pendingSignUp = created
-            pendingCloudAccess = cloud.accessToken
-            // The account's recovery key reaches the vault (its key is sealed under the account key), so no second kit
-            if (v2 != null) return finishSignUp()
-            pendingRecoveryKey = VSP.recoveryKeyText(created.recoveryKey)
-            pendingKitIsAccount = false
-            _phase.value = Phase.RecoveryKit
-            return
-        }
-        api.adopt(session)
-        if (session.account.usesSecondPassword) {
-            pendingSession = session
-            _phase.value = Phase.UnlockPassword(previous = false)
-            return
-        }
-        try {
-            unlockWith(session.account, masterKey(password, session.account.salt, session.account.kdf))
-        } catch (e: VSP.DecryptionException) {
-            // The account password changed (or was recovered) since the vault was last sealed with it
-            if (runCatching { resealFromAccountKey(session.account, password) }.getOrDefault(false)) {
-                pendingCredentials = null
-                return syncAndPrepare()
+    /** After the VaultSpec sign-in: pass-core does Pass's part, and says what it needs next. */
+    private suspend fun finishSignIn(cloud: CloudTokens, password: String, keys: me.vaultspec.pass.core.AccountKeys?) {
+        val step = core { app.signInCloud(CloudSignedIn(cloud.accessToken, cloud.refreshToken, keys), password) }
+        coreSignIn = true
+        when (step) {
+            is PassStep.Done -> afterUnlock()
+            is PassStep.SecondPassword -> _phase.value = Phase.UnlockPassword(previous = false)
+            is PassStep.PreviousPassword -> _phase.value = Phase.UnlockPassword(previous = true)
+            is PassStep.RecoveryKit -> {
+                // First use of Pass by an older account: Pass's own recovery key, before anything is made
+                pendingRecoveryKey = step.recoveryKey
+                pendingKitIsAccount = false
+                _phase.value = Phase.RecoveryKit
             }
-            pendingSession = session
-            _phase.value = Phase.UnlockPassword(previous = true)
-            return
         }
-        pendingCredentials = null
-        syncAndPrepare()
-    }
-
-    /**
-     * Version 2: Pass's account key, sealed under the VaultSpec account key, so the account's recovery key (and a
-     * password changed elsewhere) can still open the vault. Stored once per account key.
-     */
-    private suspend fun linkPassKey() {
-        val signedIn = v2 ?: return
-        val key = accountKey ?: return
-        val stored = runCatching { accounts.productKey(signedIn, "pass") }.getOrNull()
-        if (stored != null && stored.contentEquals(key)) return
-        runCatching {
-            accounts.setProductKey(signedIn, "pass", key)
-            v2 = SignedIn(signedIn.session, accounts.account(signedIn.session), signedIn.accountKey)
-        }                                       // else tried again at the next sign-in
-    }
-
-    /**
-     * The vault was sealed with an earlier account password. With a version 2 sign-in, Pass's key comes from the
-     * account key instead, and the vault is sealed again with the current password. False if that isn't possible.
-     */
-    private suspend fun resealFromAccountKey(keys: AccountKeys, password: String): Boolean {
-        val signedIn = v2 ?: return false
-        val key = accounts.productKey(signedIn, "pass") ?: return false
-        val privates = VSP.decryptPrivateKeys(key, keys.private_keys)
-        val credentials = withContext(Dispatchers.Default) { VSP.credentials(password, key) }
-        val signature = VSP.sign(privates, VSP.resetUnlockMessage(keys.user_id, VSP.unb64(credentials.salt), VSP.unb64(credentials.auth_key)))
-        val reauth = accounts.reauth(signedIn.session, password)
-        api.resetSecondPassword(signedIn.session.accessToken, ApiClient.AccountProof.ReauthToken(reauth), credentials, signature, unlockMode = "account")
-        open(keys.copy(kdf = credentials.kdf, salt = credentials.salt, account_key_password = credentials.account_key_password,
-                       unlock_mode = "account"), key, privates)
-        return true
     }
 
     /** After the recovery kit: creates the Pass account and opens it. */
@@ -400,167 +338,120 @@ class PassStore(context: Context) {
             try { then() } catch (e: Exception) { if (afterKit == null) afterKit = then; throw e }
             return
         }
-        val pending = pendingSignUp ?: return
-        val access = freshCloudAccess(pendingCloudAccess)
-        val session = api.setup(access, deviceName, pending.registration)
-        api.adopt(session)
-        open(session.account, pending.accountKey, pending.privateKeys)
-        pendingSignUp = null; pendingRecoveryKey = null; pendingCloudAccess = null; pendingCredentials = null
-        syncAndPrepare()
+        core { app.finishSetup() }
+        pendingRecoveryKey = null
+        afterUnlock()
     }
 
     /**
-     * Unlocks a fresh sign-in with the second password, or with the previous account password after
-     * a reset (and then re-seals the vault with the current account password).
+     * Unlocks a fresh sign-in with the second password, or with the previous account password after a reset (and then
+     * re-seals the vault with the current account password).
      */
     suspend fun unlockSignedIn(password: String) {
-        val session = pendingSession ?: return
-        val keys = session.account
-        val master = masterKey(password, keys.salt, keys.kdf)
-        val (key, _) = runCatching { VSP.unlock(master, keys.account_key_password, keys.private_keys) }.getOrElse { throw wrongPassword }
-        var current = keys
-        val accountPassword = pendingCredentials?.second
-        if ((_phase.value as? Phase.UnlockPassword)?.previous == true && accountPassword != null) {
-            val credentials = withContext(Dispatchers.Default) { VSP.credentials(accountPassword, key) }
-            api.changePassword(VSP.authKey(master), credentials, "account")
-            current = keys.copy(kdf = credentials.kdf, salt = credentials.salt, account_key_password = credentials.account_key_password)
-            unlockWith(current, masterKey(accountPassword, current.salt, current.kdf))
-        } else {
-            unlockWith(current, master)
-        }
-        pendingSession = null; pendingCredentials = null
-        syncAndPrepare()
+        val previous = (_phase.value as? Phase.UnlockPassword)?.previous == true
+        core { if (previous) app.unlockPrevious(password) else app.unlock(password) }
+        afterUnlock()
     }
 
     fun cancelSignUp() {
         afterKit = null
         pendingTwoFactor = null
-        v2 = null
-        pendingSignUp = null
         pendingRecoveryKey = null
         pendingCredentials = null
-        pendingCloudAccess = null
-        if (pendingSession != null) { pendingSession = null; api.clear() }
-        _phase.value = if (account == null) Phase.Welcome else Phase.Locked
-    }
-
-    /** A Cloud access token: [candidate] if given, else one from the saved Cloud refresh token. */
-    private suspend fun freshCloudAccess(candidate: String? = null): String {
-        val refresh = local.loadCloudRefreshToken() ?: return candidate ?: throw ApiClient.ApiException.signedOut
-        return try {
-            val tokens = api.cloudRefresh(refresh)
-            local.saveCloudRefreshToken(tokens.refreshToken)
-            tokens.accessToken
-        } catch (e: ApiClient.ApiException) {
-            if (e.status == 401) throw UserException("Your VaultSpec sign-in has expired. Sign out and sign in again to change it.")
-            throw e
+        if (coreSignIn) {
+            coreSignIn = false
+            runCatching { app.cancelSignIn() }
         }
+        _phase.value = restingPhase()
     }
 
     // ─── Lock, unlock ────────────────────────────────────────────────────────
 
     /** Works offline: the password opens the account key saved on this device. */
     suspend fun unlock(password: String) {
-        val saved = account ?: run { _phase.value = Phase.Welcome; return }
-        val master = masterKey(password, saved.salt, saved.kdf)
-        try { unlockWith(saved, master) } catch (e: VSP.DecryptionException) { throw wrongPassword }
-        syncAndPrepare()
+        if (app.state() is AppState.SignedOut) { _phase.value = Phase.Welcome; return }
+        core { app.unlock(password) }
+        afterUnlock()
     }
 
-    fun biometricUnlockCipher(): Cipher? = if (local.biometricsEnabled) local.biometricDecryptCipher() else null
+    fun biometricUnlockCipher(): javax.crypto.Cipher? = if (local.biometricsEnabled) local.biometricDecryptCipher() else null
 
-    suspend fun unlockWithBiometrics(cipher: Cipher) {
-        val saved = account ?: return
+    suspend fun unlockWithBiometrics(cipher: javax.crypto.Cipher) {
         val key = local.readBiometricKey(cipher)
-        open(saved, key, VSP.decryptPrivateKeys(key, saved.private_keys))
-        syncAndPrepare()
+        try {
+            core { app.unlockWithDeviceKey(key) }
+        } catch (e: UserException) {
+            // The account was reset since: the key kept behind biometrics opens nothing now
+            if (e.message != wrongPassword.message) throw e
+            local.disableBiometrics()
+            throw UserException("Unlock with your password. Then turn on biometric unlock again in Settings.")
+        }
+        afterUnlock()
     }
 
-    fun biometricEnrolCipher(): Cipher = local.biometricEncryptCipher()
+    fun biometricEnrolCipher(): javax.crypto.Cipher = local.biometricEncryptCipher()
 
-    fun enableBiometrics(cipher: Cipher) { accountKey?.let { local.storeBiometricKey(cipher, it) } }
+    fun enableBiometrics(cipher: javax.crypto.Cipher) {
+        runCatching { app.deviceUnlockKey() }.getOrNull()?.let { local.storeBiometricKey(cipher, it) }
+    }
 
     fun disableBiometrics() = local.disableBiometrics()
 
+    /** The vault is open: what the screens show, then a sync. */
+    private suspend fun afterUnlock() {
+        coreSignIn = false
+        pendingCredentials = null
+        pendingTwoFactor = null
+        runCatching { core { app.accountInfo() } }.getOrNull()?.let {
+            email = it.email
+            fingerprint = it.fingerprint
+            secondPassword = it.secondPassword
+        }
+        rebuild()
+        _phase.value = Phase.Unlocked
+        syncAndPrepare()
+    }
+
     fun lock() {
         askedTwoStep = false
-        v2 = null
         if (_phase.value != Phase.Unlocked || isDemo) return
-        accountKey = null
-        privateKeys = null
-        keyPins = null
-        fetchedKeys.clear()
-        orgPins = null
-        orgProblems.clear()
-        vaultPins = null
-        keyProblems.clear()
-        teamSeeds.clear()
-        _orgs.value = emptyList()
-        _orgInvites.value = emptyList()
-        setShared(emptyList(), emptyList())
-        breachCheck.value = null
-        _vaults.value = emptyList()
-        _items.value = emptyList()
-        openedFiles.deleteRecursively()
+        app.lock()
+        clearShown()
         _phase.value = Phase.Locked
     }
 
-    suspend fun signOut() {
-        v2 = null
-        reporter.clear()
-        api.logout()
-        local.loadCloudRefreshToken()?.let { runCatching { api.cloudLogout(it) } }
-        local.eraseAll()
-        openedFiles.deleteRecursively()
-        _selectedVault.value = null
-        account = null
-        cache = LocalStore.Cache()
-        accountKey = null
-        privateKeys = null
-        keyPins = null
-        fetchedKeys.clear()
-        orgPins = null
-        orgProblems.clear()
-        vaultPins = null
-        keyProblems.clear()
-        teamSeeds.clear()
+    private fun clearShown() {
+        fingerprint = ""
         _orgs.value = emptyList()
         _orgInvites.value = emptyList()
         setShared(emptyList(), emptyList())
         breachCheck.value = null
         _vaults.value = emptyList()
         _items.value = emptyList()
+        openedFiles.deleteRecursively()
+    }
+
+    suspend fun signOut() {
+        coreSignIn = false
+        val cloud = keyring.get(CoreHost.CLOUD_SECRET)?.let { runCatching { VSP.json.parseToJsonElement(it).jsonObject["refresh"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
+        cloud?.let { runCatching { api.cloudLogout(it) } }
+        runCatching { core { app.signOut() } }
+        local.eraseAll()
+        keyring.eraseAll()
+        _selectedVault.value = null
+        clearShown()
         email = ""
         _phase.value = Phase.Welcome
-    }
-
-    private suspend fun masterKey(password: String, salt: String, kdf: VSP.KdfParams) =
-        withContext(Dispatchers.Default) { VSP.masterKey(password, VSP.unb64(salt), kdf) }
-
-    private fun unlockWith(keys: AccountKeys, master: ByteArray) {
-        val (key, privates) = VSP.unlock(master, keys.account_key_password, keys.private_keys)
-        open(keys, key, privates)
-    }
-
-    private fun open(keys: AccountKeys, key: ByteArray, privates: VSP.PrivateKeys) {
-        local.saveAccount(keys)
-        if (account?.user_id != keys.user_id) cache = LocalStore.Cache()
-        account = keys
-        email = keys.email
-        accountKey = key
-        privateKeys = privates
-        if (cache.revision == 0L) cache = local.loadCache()
-        rebuild()
-        _phase.value = Phase.Unlocked
     }
 
     // ─── Sync ────────────────────────────────────────────────────────────────
 
     private fun syncAndPrepare() {
         scope.launch {
-            linkPassKey()
             sync()
-            if (_syncError.value == null && _vaults.value.none { it.orgId == null }) runCatching { createVault("Personal") }
+            if (_syncError.value == null && _phase.value == Phase.Unlocked && _vaults.value.none { it.orgId == null }) {
+                runCatching { createVault("Personal") }
+            }
         }
     }
 
@@ -569,27 +460,34 @@ class PassStore(context: Context) {
         syncLock.withLock {
             _syncing.value = true
             try {
-                fetchChanges()
+                core { app.sync() }
                 _syncError.value = null
-                if (twoStepIsOn()) fetchChanges()
-                // Neither may hold up or fail the vault itself
-                checkOrgs(cache.orgs)
                 rebuild()
+                if (twoStepIsOn()) { core { app.sync() }; rebuild() }
                 try {
-                    val invites = api.orgInvites()
+                    val invites = core { app.orgInvites() }.map { OrgInvite(it.id, it.orgId, it.orgName, null, it.role, it.invitedBy, it.expiresAt, "") }
                     if (_phase.value == Phase.Unlocked) _orgInvites.value = invites
-                } catch (e: ApiClient.ApiException) { /* kept as they were */ }
-                if (makePrivateVaults(cache.vaults.values.filter { it.kind == "private" }.mapNotNull { it.org_id }.toSet())) fetchChanges()
-                scope.launch { runCatching { changeStaleKeys() } }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { /* kept as they were */ }
+                // Neither may hold up or fail the vault itself
+                scope.launch { runCatching { if (core { app.changeKeys() } > 0u) rebuild() else rebuild() } }
                 scope.launch { runCatching { loadShared() } }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: ApiClient.ApiException) {
+                if (e.code == "unauthorized" && e.status == 401) return@withLock signedOutElsewhere()
+                _syncError.value = e.message
             } catch (e: Exception) {
                 _syncError.value = e.message
             } finally {
                 _syncing.value = false
             }
         }
+    }
+
+    /** The session ended on the server (signed out from another device, or the account was reset). */
+    private suspend fun signedOutElsewhere() {
+        _syncing.value = false
+        signOut()
     }
 
     /** What your organisations ask this app to do. */
@@ -603,50 +501,41 @@ class PassStore(context: Context) {
     private suspend fun twoStepIsOn(): Boolean {
         if (askedTwoStep || orgs.value.none { "two_step" in it.withheld }) return false
         askedTwoStep = true
-        return try { api.checkTwoStep(freshCloudAccess()) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+        return try { core { app.checkTwoStep() } } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
     }
 
-    private suspend fun fetchChanges() {
-        cache = cache.apply(api.sync(cache.revision))
-        local.saveCache(cache)
-        rebuild()
-    }
+    private val orgsJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; explicitNulls = false }
 
-    /** Decrypts the cache into vaults and items. Anything that doesn't open is skipped, not fatal. */
-    internal fun rebuild() {
-        if (privateKeys == null) return
-        val orgs = cache.orgs.filter { it.status != "removed" }.map { OrgInfo(it, orgProblems[it.id]) }.sortedBy { it.name.lowercase() }
+    /** What pass-core has open, as the screens show it. Anything that didn't open isn't there. */
+    internal suspend fun rebuild() {
+        if (isDemo) return
+        val opened = try {
+            core { Triple(app.vaults(), app.openedItems(), app.orgRecordsJson() to app.organisations()) }
+        } catch (e: Exception) { return }
+        val (vaults, items, orgParts) = opened
+        val problems = orgParts.second.associate { it.id to it.problem }
+        val remoteOrgs = runCatching { orgsJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(RemoteOrg.serializer()), orgParts.first) }.getOrDefault(emptyList())
+        val orgs = remoteOrgs.filter { it.status != "removed" }.map { OrgInfo(it, problems[it.id]) }.sortedBy { it.name.lowercase() }
         _orgs.value = orgs
-        val opened = cache.vaults.values.mapNotNull { vault ->
-            val key = openKey(vault, cache.orgs) ?: return@mapNotNull null
-            val meta = vault.metadata?.let { m -> runCatching { VSP.decryptJson(key, m, VSP.AAD.vault(vault.id)) }.getOrNull() }
-            fun text(k: String) = meta?.get(k)?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
-            val myTeams = orgs.firstOrNull { it.id == vault.org_id }?.remote?.teams.orEmpty()
-            val role = VaultKeys.highest(listOf(vault.role) + vault.teams.map { it.role })
+        val shown = vaults.map { v ->
+            val role = v.role.wire
             val manager = role == "owner" || role == "admin"
-            val readOnly = orgs.firstOrNull { it.id == vault.org_id }?.isReadOnly == true
-            VaultInfo(vault.id, text("name") ?: "Vault", role, key, text("icon").orEmpty(), epoch = vault.key_epoch ?: 1,
-                addedBy = if (vault.role == "owner") null else if (vault.wrapped_key == null) vault.teams.firstOrNull()?.added_by else vault.added_by,
-                invitesReady = if (manager) vault.invites_ready ?: 0 else 0, orgId = vault.org_id, isPrivateWork = vault.kind == "private",
-                canDelete = if (vault.org_id == null) vault.role == "owner" else manager && !readOnly && vault.kind != "private" &&
-                    orgs.any { it.id == vault.org_id && it.remote.role in Orgs.MANAGERS },
-                through = vault.teams.map { r -> myTeams.firstOrNull { it.id == r.team_id }?.name ?: "A team" },
-                isDirect = vault.wrapped_key != null, needsNewKey = vault.needs_new_key,
-                keyProblem = if (vault.needs_new_key) keyProblems[vault.id] else null, isReadOnly = readOnly)
+            val org = orgs.firstOrNull { it.id == v.orgId }
+            val readOnly = org?.isReadOnly == true
+            VaultInfo(v.id, v.name, role, ByteArray(0), v.icon, epoch = v.keyEpoch.toInt(),
+                addedBy = if (v.isOwner) null else v.addedBy,
+                invitesReady = if (manager) v.invitesReady.toInt() else 0, orgId = v.orgId, isPrivateWork = v.kind == "private",
+                canDelete = if (v.orgId == null) v.isOwner else manager && !readOnly && v.kind != "private" && org?.remote?.role in Orgs.MANAGERS,
+                through = v.teamIds.map { id -> org?.remote?.teams?.firstOrNull { it.id == id }?.name ?: "A team" },
+                isDirect = v.ownRole != null, needsNewKey = v.needsNewKey, keyProblem = v.keyProblem, isReadOnly = readOnly)
             // Personal vaults first, yours before others'; then each organisation's, your private work vault first
         }.sortedWith(compareBy({ v -> if (v.orgId == null) -1 else orgs.indexOfFirst { it.id == v.orgId } },
                                { if (if (it.orgId == null) it.isOwner else it.isPrivateWork) 0 else 1 }, { it.name.lowercase() }))
-        _vaults.value = opened
-        if (_selectedVault.value != null && opened.none { it.id == _selectedVault.value }) selectVault(null)
-        val byId = opened.associateBy { it.id }
-        _items.value = cache.items.values.mapNotNull { remote ->
-            val vault = byId[remote.vault_id] ?: return@mapNotNull null
-            val data = remote.data ?: return@mapNotNull null
-            // Both item formats (protocol §8.2); version 1 only while the vault is at epoch 1
-            val payload = runCatching {
-                VSP.json.parseToJsonElement(VSPOrg.openItem(data, vault.key, vault.epoch, vault.id, remote.id).decodeToString()) as JsonObject
-            }.getOrNull() ?: return@mapNotNull null
-            Item(remote.id, remote.vault_id, remote.version, ItemPayload(payload))
+        _vaults.value = shown
+        if (_selectedVault.value != null && shown.none { it.id == _selectedVault.value }) selectVault(null)
+        _items.value = items.mapNotNull { i ->
+            val payload = runCatching { VSP.json.parseToJsonElement(i.payloadJson) as JsonObject }.getOrNull() ?: return@mapNotNull null
+            Item(i.id, i.vaultId, i.version.toInt(), ItemPayload(payload))
         }.sortedBy { it.payload.displayTitle.lowercase() }
     }
 
@@ -667,7 +556,7 @@ class PassStore(context: Context) {
         selectVault(null)
         fun link(title: String, emails: List<String>, once: Boolean, views: Int, days: Long, status: String = "active") =
             _items.value.firstOrNull { it.payload.title == title }?.let {
-                ItemLink("link-$title", it.id, title, it.payload.type, ItemLinks.url("demo", "demo"), emails, once, views,
+                ItemLink("link-$title", it.id, title, it.payload.type, "https://pass.vaultspec.me/l/demo#demo", emails, once, views,
                          java.time.Instant.now().plus(days, java.time.temporal.ChronoUnit.DAYS), status)
             }
         setShared(listOfNotNull(link("Home Wi-Fi", emptyList(), false, 3, 14), link("Netflix", listOf("maya@example.com"), false, 0, 7),
@@ -676,8 +565,6 @@ class PassStore(context: Context) {
         _phase.value = Phase.Unlocked
     }
 
-    // ─── Editing ─────────────────────────────────────────────────────────────
-
     // ─── Vaults ──────────────────────────────────────────────────────────────
 
     fun selectVault(id: String?) {
@@ -685,37 +572,31 @@ class PassStore(context: Context) {
         local.selectedVault = id
     }
 
-    internal fun vaultMetadata(key: ByteArray, id: String, name: String, icon: String): VSP.Envelope {
-        val fields = mutableMapOf("name" to JsonPrimitive(name.trim()))
-        if (icon.isNotBlank()) fields["icon"] = JsonPrimitive(icon)
-        return VSP.encryptJson(key, JsonObject(fields), VSP.AAD.vault(id))
-    }
-
     /** A new vault, owned by this account or, with [org], by that organisation. Returns its id. */
     suspend fun createVault(name: String, icon: String = "", org: OrgInfo? = null): String {
         if (name.isBlank()) throw UserException("Give the vault a name.")
-        if (org != null) return postOrgVault(org.id, "shared", name, icon).also { sync() }
-        val keys = privateKeys ?: throw UserException("Unlock first.")
-        val saved = account ?: throw UserException("Unlock first.")
-        val id = UUID.randomUUID().toString()
-        val key = VSP.randomBytes(32)
-        val wrapped = withContext(Dispatchers.Default) { VSP.wrapVaultKey(key, keys.publicKeys(), id, saved.user_id) }
-        api.createVault(id, vaultMetadata(key, id, name, icon), wrapped)
+        val id = core { if (org != null) app.createSharedVault(org.id, name.trim()) else app.createVault(name.trim()) }
+        if (icon.isNotBlank()) runCatching { core { app.setVaultIcon(id, icon) } }
+        rebuild()
         sync()
         return id
     }
 
     suspend fun updateVault(vault: VaultInfo, name: String, icon: String) {
         if (name.isBlank()) throw UserException("Give the vault a name.")
-        withKey(vault.id) { api.updateVault(it.id, vaultMetadata(it.key, it.id, name, icon), it.epoch) }
-        sync()
+        core {
+            if (name.trim() != vault.name) app.renameVault(vault.id, name.trim())
+            if (icon != vault.icon) app.setVaultIcon(vault.id, icon)
+        }
+        rebuild()
     }
 
     /** Deletes the vault and everything in it, for everyone it's shared with. Owner only. */
     suspend fun deleteVault(vault: VaultInfo) {
         if (_vaults.value.count { it.isOwner } <= 1 && vault.isOwner) throw UserException("You need at least one vault of your own.")
-        api.deleteVault(vault.id)
+        core { app.deleteVault(vault.id) }
         if (_selectedVault.value == vault.id) selectVault(null)
+        rebuild()
         sync()
     }
 
@@ -723,45 +604,22 @@ class PassStore(context: Context) {
     suspend fun move(item: Item, toVaultId: String): Item {
         if (_vaults.value.none { it.id == toVaultId && it.canEdit }) throw UserException("Choose a vault you can edit.")
         if (_vaults.value.firstOrNull { it.id == item.vaultId }?.canEdit != true) throw cannotEdit(item.vaultId)
-        val newId = UUID.randomUUID().toString()
-        try {
-            val remote = sealAndSend(item.payload, toVaultId, newId) { target, data ->
-                api.moveItem(item.vaultId, item.id, item.version, toVaultId, newId, data, target.epoch)
-            }
-            cache = cache.copy(items = cache.items - item.id + (newId to remote))
-            local.saveCache(cache)
-            rebuild()
-            return Item(newId, toVaultId, remote.version, item.payload)
-        } catch (e: ApiClient.ApiException) {
-            if (e.code == "version_conflict") { sync(); throw conflict }
-            if (e.code in lostAccess) { sync(); throw readOnly }
-            throw e
-        }
-    }
-
-    /** Seals an item with its vault's current key and sends it. Every item write goes through here. */
-    private suspend fun <T> sealAndSend(payload: ItemPayload, vaultId: String, id: String, send: suspend (VaultInfo, VSPOrg.SealedItem) -> T): T =
-        withKey(vaultId) { vault ->
-            if (!vault.canEdit) throw cannotEdit(vaultId)
-            try {
-                send(vault, VaultKeys.sealItem(payload, vault, id, cache.personal_key_changes))
-            } catch (e: ApiClient.ApiException) {
-                noticeReadOnly(e, vaultId)
-                throw e
-            }
-        }
-
-    /** The server refused a change because the plan ran out since the last sync: sync, so the vault looks read-only too. */
-    private suspend fun noticeReadOnly(e: Exception, vaultId: String) {
-        if (e is ApiClient.ApiException && e.code == "read_only" && _vaults.value.firstOrNull { it.id == vaultId }?.canEdit == true) sync()
-    }
-
-    /** Forgets a vault on this device at once (you left it); the next sync confirms. */
-    internal fun dropVault(id: String) {
-        cache = cache.copy(vaults = cache.vaults - id, items = cache.items.filterValues { it.vault_id != id })
-        local.saveCache(cache)
-        if (_selectedVault.value == id) selectVault(null)
+        val newId = written(item.vaultId) { core { app.moveItem(item.id, toVaultId) } }
         rebuild()
+        return _items.value.firstOrNull { it.id == newId } ?: Item(newId, toVaultId, 1, item.payload)
+    }
+
+    /** A write the server refused: a stale copy syncs and says so; lost access or an unpaid plan syncs first too. */
+    private suspend fun <T> written(vaultId: String, write: suspend () -> T): T = try {
+        write()
+    } catch (e: ApiClient.ApiException) {
+        when (e.code) {
+            "version_conflict" -> { sync(); throw conflict }
+            "forbidden", "not_found" -> { sync(); throw readOnly }
+            "key_changed" -> { sync(); throw keyChanged }
+            "read_only" -> { if (_vaults.value.firstOrNull { it.id == vaultId }?.canEdit == true) sync(); throw e }
+            else -> throw e
+        }
     }
 
     /** Why a vault can't be changed: its organisation's plan, or your own role. */
@@ -772,12 +630,11 @@ class PassStore(context: Context) {
 
     // ─── Activity ────────────────────────────────────────────────────────────
 
-    private val reporter = ActivityReporter(scope) { org, events -> api.report(org, events) }
-
     /** Tells a work vault's organisation that a secret of [item] was shown, copied or used. Nothing for personal vaults. */
     fun report(what: Reported, item: Item) {
-        val org = _vaults.value.firstOrNull { it.id == item.vaultId }?.orgId ?: return
-        if (!isDemo) reporter.add(org, ReportedEvent(what.type, item.vaultId, item.id))
+        if (isDemo || _vaults.value.firstOrNull { it.id == item.vaultId }?.orgId == null) return
+        val how = when (what) { Reported.VIEWED -> ItemUse.VIEWED; Reported.COPIED -> ItemUse.COPIED; Reported.USED -> ItemUse.FILLED }
+        scope.launch(Dispatchers.IO) { app.reportItemUse(item.id, how) }
     }
 
     // ─── Items ───────────────────────────────────────────────────────────────
@@ -791,53 +648,43 @@ class PassStore(context: Context) {
         val vault = _vaults.value.firstOrNull { it.id == vaultId } ?: throw UserException("Choose a vault.")
         // Every write comes through here (the app, AutoFill, passkeys): viewers can't change anything
         if (!vault.canEdit) throw cannotEdit(vaultId)
-        checkKey(vault)   // before uploading any files
         val id = existing?.id ?: UUID.randomUUID().toString()
         val uploaded = mutableListOf<Attachment>()
         try {
             for (file in newFiles) uploaded += upload(vaultId, id, file)
         } catch (e: Exception) {
             discard(vaultId, uploaded)
-            noticeReadOnly(e, vaultId)
             throw e
         }
         val final = if (newFiles.isEmpty() && removed.isEmpty()) payload
             else payload.withAttachments(payload.attachments.filter { kept -> removed.none { it.id == kept.id } } + uploaded)
         try {
-            val remote = sealAndSend(final, vaultId, id) { v, data -> api.putItem(vaultId, id, data, existing?.version ?: 0, v.epoch) }
-            cache = cache.copy(items = cache.items + (id to remote))
-            local.saveCache(cache)
-            rebuild()
-            discard(vaultId, removed)
-            return Item(id, vaultId, remote.version, final)
+            written(vaultId) {
+                core { if (existing == null) app.saveNewItem(vaultId, id, final.fields.toString()) else { app.saveItem(vaultId, id, final.fields.toString()); Unit } }
+            }
         } catch (e: Exception) {
             discard(vaultId, uploaded)
-            if (e is ApiClient.ApiException && e.code == "version_conflict") { sync(); throw conflict }
-            if (e is ApiClient.ApiException && e.code in lostAccess) { sync(); throw readOnly }
             throw e
         }
+        rebuild()
+        discard(vaultId, removed)
+        return _items.value.firstOrNull { it.id == id } ?: Item(id, vaultId, (existing?.version ?: 0) + 1, final)
     }
 
     private suspend fun discard(vaultId: String, files: List<Attachment>) {
-        files.forEach { runCatching { api.deleteAttachment(vaultId, it.id) } }
+        files.forEach { runCatching { core { app.deleteFile(vaultId, it.id) } } }
     }
 
-    /** Encrypts [file] with a new key of its own and uploads it straight to storage. */
+    /** Encrypted with a new key of its own by pass-core, and uploaded straight to storage. */
     private suspend fun upload(vaultId: String, itemId: String, file: NewFile): Attachment {
-        if (file.bytes.size > VSP.ATTACHMENT_MAX_BYTES) throw UserException("“${file.name}” is over 25 MB.")
-        val id = UUID.randomUUID().toString()
-        val key = VSP.randomBytes(32)
-        val blob = withContext(Dispatchers.Default) { VSP.encryptAttachment(key, file.bytes, id) }
-        val slot = api.newAttachment(vaultId, itemId, id, blob.size)
-        api.upload(slot.upload_url, slot.upload_headers, blob)
+        if (file.bytes.size > 25 * 1024 * 1024) throw UserException("“${file.name}” is over 25 MB.")
+        val staged = withContext(Dispatchers.IO) { File.createTempFile("upload", null, openedFiles.apply { mkdirs() }).apply { writeBytes(file.bytes) } }
         try {
-            api.completeAttachment(vaultId, id)
-        } catch (e: ApiClient.ApiException) {
-            if (e.code != "upload_missing") throw e
-            delay(1500)
-            api.completeAttachment(vaultId, id)
+            val json = written(vaultId) { core { app.uploadFile(vaultId, itemId, staged.absolutePath, file.name, file.mime) } }
+            return Attachment.parse(VSP.json.parseToJsonElement(json).jsonObject) ?: throw UserException("“${file.name}” couldn't be uploaded.")
+        } finally {
+            withContext(Dispatchers.IO) { staged.delete() }
         }
-        return Attachment(id, file.name, file.mime, file.bytes.size.toLong(), VSP.b64(key))
     }
 
     /** Downloads and decrypts a file to this app's cache, so it can be opened or shared. Deleted on lock. */
@@ -846,125 +693,54 @@ class PassStore(context: Context) {
         val name = file.name.replace(Regex("[/\\\u0000]"), "_").take(120).ifBlank { "file" }
         val target = File(dir, name)
         if (target.exists() && target.length() == file.size) return target
-        val link = api.attachmentDownload(item.vaultId, file.id)
-        val blob = api.download(link.download_url)
-        val data = withContext(Dispatchers.Default) {
-            try { VSP.decryptAttachment(VSP.unb64(file.key), blob, file.id) }
-            catch (e: Exception) { throw UserException("“${file.name}” couldn't be decrypted.") }
+        withContext(Dispatchers.IO) { dir.mkdirs() }
+        try {
+            core { app.saveFile(item.id, file.id, target.absolutePath) }
+        } catch (e: UserException) {
+            throw UserException("“${file.name}” couldn't be decrypted.")
         }
-        withContext(Dispatchers.IO) { dir.mkdirs(); target.writeBytes(data) }
         return target
     }
 
-    suspend fun storageUsage(): StorageUsage = api.storageUsage()
+    suspend fun storageUsage(): StorageUsage = core { app.storageUsage() }.let { StorageUsage(it.used.toLong(), it.limit.toLong(), it.maxFileSize.toLong()) }
 
     suspend fun delete(item: Item) {
         if (_vaults.value.firstOrNull { it.id == item.vaultId }?.canEdit != true) throw cannotEdit(item.vaultId)
-        try {
-            api.deleteItem(item.vaultId, item.id, item.version)
-            cache = cache.copy(items = cache.items - item.id)
-            local.saveCache(cache)
-            rebuild()
-        } catch (e: ApiClient.ApiException) {
-            if (e.code == "version_conflict") { sync(); throw conflict }
-            noticeReadOnly(e, item.vaultId)
-            throw e
-        }
+        written(item.vaultId) { core { app.deleteItem(item.id) } }
+        rebuild()
     }
 
     // ─── Account ─────────────────────────────────────────────────────────────
 
-    private fun checkNew(new: String, confirmation: String) {
-        if (new.length < MIN_PASSWORD) throw UserException("Use at least $MIN_PASSWORD characters.")
+    private fun checkNew(new: String, confirmation: String, least: Int = MIN_PASSWORD) {
+        if (new.length < least) throw UserException("Use at least $least characters.")
         if (new != confirmation) throw UserException("The passwords don't match.")
     }
 
-    private fun checkNewSecond(new: String, confirmation: String) {
-        val least = rules.secondPasswordLength
-        if (new.length < least) throw UserException("Use at least $least characters.")
-        checkNew(new, confirmation)
-    }
+    private fun checkNewSecond(new: String, confirmation: String) = checkNew(new, confirmation, maxOf(MIN_PASSWORD, rules.secondPasswordLength))
 
-    /** The master key of [password] if it opens the account key; else [wrongPassword]. */
-    private suspend fun verifyUnlockPassword(saved: AccountKeys, password: String, error: UserException = wrongPassword): ByteArray {
-        val master = masterKey(password, saved.salt, saved.kdf)
-        runCatching { VSP.unlock(master, saved.account_key_password, saved.private_keys) }.getOrElse { throw error }
-        return master
-    }
-
-    private suspend fun reseal(saved: AccountKeys, currentMaster: ByteArray, password: String, mode: String) {
-        val key = accountKey ?: return
-        val credentials = withContext(Dispatchers.Default) { VSP.credentials(password, key) }
-        api.changePassword(VSP.authKey(currentMaster), credentials, mode)
-        val updated = saved.copy(kdf = credentials.kdf, salt = credentials.salt, account_key_password = credentials.account_key_password,
-                                 unlock_mode = mode)
-        local.saveAccount(updated)
-        account = updated
-    }
-
-    /**
-     * Checks the VaultSpec account password; throws if it's wrong. Version 1 accounts send it to Cloud; version 2
-     * accounts prove it with OPAQUE (/v2/reauth), and the reauth token stands in for it at Pass.
-     */
-    private suspend fun accountPasswordProof(password: String, access: String): ApiClient.AccountProof {
-        val incorrect = UserException("Incorrect account password.")
-        if (local.accountV2) {
-            return try {
-                ApiClient.AccountProof.ReauthToken(accounts.reauth(AccountSession(access, ""), password))
-            } catch (e: AccountException.WrongPassword) {
-                throw incorrect
-            }
-        }
-        try {
-            api.cloudVerifyPassword(access, password)
-        } catch (e: ApiClient.ApiException) {
-            if (e.code == "invalid_credentials") throw incorrect
-            throw e
-        }
-        return ApiClient.AccountProof.Password(password)
+    private suspend fun refreshAccount() {
+        runCatching { core { app.accountInfo() } }.getOrNull()?.let { secondPassword = it.secondPassword }
     }
 
     /** The VaultSpec account password (also the authenticator's). Re-seals the vault too when it unlocks it. */
     suspend fun changeAccountPassword(current: String, new: String, confirmation: String) {
-        val saved = account ?: return
-        val least = if (local.accountV2) MIN_PASSWORD else 8
-        if (new.length < least) throw UserException("Use at least $least characters.")
         if (new != confirmation) throw UserException("The passwords don't match.")
-        // Check before changing anything, so the vault never ends up sealed with a password it doesn't know
-        val currentMaster = if (saved.usesSecondPassword) null
-            else verifyUnlockPassword(saved, current, UserException("Incorrect account password."))
-        if (local.accountV2) {
-            val access = freshCloudAccess()
-            val session = AccountSession(access, local.loadCloudRefreshToken() ?: "")
-            val next = try {
-                accounts.changePassword(session, accounts.account(session), current, new)
-            } catch (e: AccountException.WrongPassword) {
-                throw UserException("Incorrect account password.")
-            }
-            local.saveCloudRefreshToken(next.refreshToken)
-        } else {
-            val tokens = api.cloudChangePassword(freshCloudAccess(), current, new)
-            local.saveCloudRefreshToken(tokens.refreshToken)
-        }
-        if (currentMaster != null) reseal(saved, currentMaster, new, "account")
+        core { app.changeAccountPassword(current, new) }
     }
 
     /** Extra security: from now on a second password, not the account password, unlocks the vault. */
     suspend fun addSecondPassword(accountPassword: String, new: String, confirmation: String) {
-        val saved = account ?: return
-        if (saved.usesSecondPassword) return
         checkNewSecond(new, confirmation)
-        val master = verifyUnlockPassword(saved, accountPassword, UserException("Incorrect account password."))
         if (new == accountPassword) throw UserException("Use a different password from your account password.")
-        reseal(saved, master, new, "second_password")
+        core { app.addSecondPassword(accountPassword, new) }
+        refreshAccount()
         scope.launch { sync() }                 // an organisation may have been waiting for this
     }
 
     suspend fun changeSecondPassword(current: String, new: String, confirmation: String) {
-        val saved = account ?: return
         checkNewSecond(new, confirmation)
-        val master = verifyUnlockPassword(saved, current, UserException("Incorrect second password."))
-        reseal(saved, master, new, "second_password")
+        core { app.changeSecondPassword(current, new) }
     }
 
     /**
@@ -972,39 +748,22 @@ class PassStore(context: Context) {
      * Signed with the account's keys, so only a device with the open vault can do it. There's no email reset.
      */
     suspend fun resetSecondPassword(accountPassword: String, new: String, confirmation: String) {
-        val saved = account
-        val key = accountKey
-        val keys = privateKeys
-        if (saved == null || key == null || keys == null || !saved.usesSecondPassword) throw UserException("Unlock your vault first.")
         checkNewSecond(new, confirmation)
         if (new == accountPassword) throw UserException("Use a different password from your account password.")
-        val credentials = withContext(Dispatchers.Default) { VSP.credentials(new, key) }
-        val signature = VSP.sign(keys, VSP.resetUnlockMessage(saved.user_id, VSP.unb64(credentials.salt), VSP.unb64(credentials.auth_key)))
-        val access = freshCloudAccess()
-        val proof = accountPasswordProof(accountPassword, access)
-        try {
-            api.resetSecondPassword(access, proof, credentials, signature)
-        } catch (e: ApiClient.ApiException) {
-            if (e.code == "invalid_credentials") throw UserException("Incorrect account password.")
-            throw e
-        }
-        val updated = saved.copy(kdf = credentials.kdf, salt = credentials.salt, account_key_password = credentials.account_key_password)
-        local.saveAccount(updated)
-        account = updated
+        core { app.resetSecondPassword(accountPassword, new) }
     }
 
     /** Back to unlocking with the account password, which VaultSpec confirms first. */
     suspend fun removeSecondPassword(secondPassword: String, accountPassword: String) {
-        val saved = account ?: return
-        val master = verifyUnlockPassword(saved, secondPassword, UserException("Incorrect second password."))
-        accountPasswordProof(accountPassword, freshCloudAccess())
-        reseal(saved, master, accountPassword, "account")
+        core { app.removeSecondPassword(secondPassword, accountPassword) }
+        refreshAccount()
     }
 
     suspend fun deleteAccount(password: String) {
-        val saved = account ?: return
-        val master = masterKey(password, saved.salt, saved.kdf)
-        api.deleteAccount(VSP.authKey(master))
+        core { app.deletePassData(password) }
         signOut()
     }
 }
+
+/** The wire name of a role: owner, admin, editor or viewer. */
+internal val VaultRole.wire get() = name.lowercase()

@@ -5,7 +5,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import com.vaultspec.pass.crypto.VSP
-import kotlinx.serialization.Serializable
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -14,45 +13,13 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * What the device keeps between launches. Nothing here opens without the vault password or
- * biometrics: the account file holds the server's encrypted envelopes, the cache holds the server's
- * encrypted sync data, and the two secrets are encrypted with Android Keystore keys.
+ * The app's own settings, biometric unlock (the key from PassApp.deviceUnlockKey, sealed with a Keystore key that needs
+ * a fingerprint or face), and what earlier versions kept, until [CoreHost] moves it into pass-core. pass-core keeps the
+ * vault itself, sealed, in the same folder.
  */
 class LocalStore(private val context: Context) {
-    @Serializable
-    data class Cache(val revision: Long = 0, val vaults: Map<String, RemoteVault> = emptyMap(), val items: Map<String, RemoteItem> = emptyMap(),
-                     val orgs: List<RemoteOrg> = emptyList(), val personal_key_changes: Boolean = false) {
-        fun apply(result: SyncResult): Cache {
-            val vaults = if (result.full) mutableMapOf() else vaults.toMutableMap()
-            val items = if (result.full) mutableMapOf() else items.toMutableMap()
-            for (vault in result.vaults) {
-                if (vault.deleted) {
-                    vaults -= vault.id
-                    items.values.removeAll { it.vault_id == vault.id }
-                } else {
-                    vaults[vault.id] = vault
-                }
-            }
-            for (item in result.items) if (item.deleted) items -= item.id else items[item.id] = item
-            return Cache(result.revision, vaults, items, result.orgs, result.personal_key_changes)
-        }
-    }
-
     private val dir get() = File(context.noBackupFilesDir, "vaultspec-pass").apply { mkdirs() }
     private val prefs get() = context.getSharedPreferences("vaultspec-pass", Context.MODE_PRIVATE)
-
-    fun loadAccount(): AccountKeys? = read("account.json")?.let { runCatching { VSP.json.decodeFromString(AccountKeys.serializer(), it) }.getOrNull() }
-    fun saveAccount(account: AccountKeys) = write("account.json", VSP.json.encodeToString(AccountKeys.serializer(), account))
-
-    fun loadCache(): Cache = read("cache.json")?.let { runCatching { VSP.json.decodeFromString(Cache.serializer(), it) }.getOrNull() } ?: Cache()
-    fun saveCache(cache: Cache) = write("cache.json", VSP.json.encodeToString(Cache.serializer(), cache))
-
-    private fun read(name: String) = File(dir, name).takeIf { it.exists() }?.readText()
-    private fun write(name: String, text: String) {
-        val tmp = File(dir, "$name.tmp")
-        tmp.writeText(text)
-        tmp.renameTo(File(dir, name))
-    }
 
     // ─── Refresh token: encrypted with a Keystore key that needs no authentication ──
 

@@ -1,21 +1,18 @@
 package com.vaultspec.pass
 
 import com.sun.net.httpserver.HttpServer
-import com.vaultspec.pass.crypto.VSPOrg
 import com.vaultspec.pass.net.ApiClient
 import com.vaultspec.pass.net.ApiClient.ApiException
 import java.net.InetSocketAddress
 import java.util.Collections
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** ApiClient's typed calls, through pass-core's transport, against a small local server. */
+/** The older Cloud sign-in calls, through pass-core's transport, against a small local server. */
 class ApiClientTest {
     private val seen: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val kept: MutableList<String?> = Collections.synchronizedList(mutableListOf())
@@ -50,51 +47,24 @@ class ApiClientTest {
 
     @After fun stop() = server.stop(0)
 
-    private fun client(refresh: String?) = ApiClient(base, base, refresh) { kept += it }
+    private fun client() = ApiClient(base, base) { kept += it }
 
-    @Test fun signedInCallsRefreshFirstAndKeepTheNewToken() = runBlocking {
-        val api = client("r1")
-        val usage = api.storageUsage()
-        assertEquals(5L, usage.used)
-        assertEquals(listOf<String?>("r2"), kept)
-        assertEquals("r2", api.refreshToken)
-        api.deleteItem("v", "i", 3)
-        assertTrue(seen.last().startsWith("DELETE /vaults/v/items/i?expected_version=3 Bearer a1"))
-    }
-
-    @Test fun errorsKeepTheirStatusCodeAndVersion() = runBlocking {
-        val api = client("r1")
-        try {
-            api.putItem("v", "i", VSPOrg.SealedItem(1, n = "n", c = "c"), expectedVersion = 3)
-            fail()
-        } catch (e: ApiException) {
-            assertEquals(409, e.status)
-            assertEquals("version_conflict", e.code)
-            assertEquals("Changed elsewhere.", e.message)
-            assertEquals(7, e.currentVersion)
-        }
-    }
-
-    @Test fun aRefusedRefreshSignsOut() = runBlocking {
-        val api = client("old")
-        try { api.storageUsage(); fail() } catch (e: ApiException) { assertEquals(ApiException.signedOut.message, e.message) }
-        assertNull(api.refreshToken)
-        assertEquals(listOf<String?>(null), kept)
-    }
-
-    @Test fun cloudAndStorage() = runBlocking {
-        val api = client(null)
-        val login = api.cloudLogin("alex@vaultspec.test", "pw", approval = true) as ApiClient.CloudLogin.ApprovalPending
+    @Test fun cloudSignInAsksThePhone() = runBlocking {
+        val login = client().cloudLogin("alex@vaultspec.test", "pw", approval = true) as ApiClient.CloudLogin.ApprovalPending
         assertEquals(42, login.number)
         assertTrue(seen.last().contains("\"approval\":true") && seen.last().contains(" - "))
-        api.upload("$base/bucket/f", mapOf("Content-Type" to "application/octet-stream"), "sealed bytes".toByteArray())
-        assertTrue(seen.last().startsWith("PUT /bucket/f - sealed bytes"))
-        assertArrayEquals("sealed bytes".toByteArray(), api.download("$base/bucket/f"))
+    }
+
+    @Test fun errorsKeepTheirStatusAndCode() = runBlocking {
         try {
-            ApiClient("http://127.0.0.1:9", "http://127.0.0.1:9", null) {}.storageUsage(); fail()
-        } catch (e: ApiException) { assertEquals(ApiException.signedOut.message, e.message) }
+            client().cloudVerify("alex@vaultspec.test", "pw", "123456"); fail()
+        } catch (e: ApiException) {
+            assertEquals(404, e.status)
+            assertEquals("not_found", e.code)
+            assertEquals("Not here.", e.message)
+        }
         try {
-            ApiClient("http://127.0.0.1:9", "http://127.0.0.1:9", "r") {}.storageUsage(); fail()
+            ApiClient("http://127.0.0.1:9", "http://127.0.0.1:9").cloudRegister("a@b.test", "pw"); fail()
         } catch (e: ApiException) { assertEquals(ApiException.offline.message, e.message) }
     }
 }

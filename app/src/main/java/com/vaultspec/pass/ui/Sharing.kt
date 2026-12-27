@@ -52,7 +52,7 @@ import com.vaultspec.pass.data.OrgPerson
 import com.vaultspec.pass.data.PassStore
 import com.vaultspec.pass.data.Person
 import com.vaultspec.pass.data.RemoteInvite
-import com.vaultspec.pass.data.RemoteTeam
+import com.vaultspec.pass.data.TeamChoice
 import com.vaultspec.pass.data.Sharing
 import com.vaultspec.pass.data.VaultInfo
 import com.vaultspec.pass.data.VaultMembers
@@ -207,7 +207,7 @@ private fun MembersSheet(store: PassStore, vault: VaultInfo, onDismiss: () -> Un
                     invites.forEachIndexed { i, invite ->
                         if (i > 0) RowDivider()
                         InviteRow(invite, busy == invite.id,
-                                  onShare = { run(invite.id) { onConfirm(store.invitedPerson(invite), invite.role) } },
+                                  onShare = { run(invite.id) { onConfirm(store.invitedPerson(invite, vault), invite.role) } },
                                   onCancel = { run(invite.id) { store.cancel(invite, vault); load() } })
                     }
                 }
@@ -362,7 +362,7 @@ private fun AddColleagueSheet(store: PassStore, vault: VaultInfo, onBack: () -> 
 /** Everyone in the team, now and later, can open the vault. */
 @Composable
 private fun AddTeamSheet(store: PassStore, vault: VaultInfo, onBack: () -> Unit) {
-    var teams by remember { mutableStateOf<List<RemoteTeam>?>(null) }
+    var teams by remember { mutableStateOf<List<TeamChoice>?>(null) }
     var chosen by remember { mutableStateOf<String?>(null) }
     var role by remember { mutableStateOf("editor") }
     var working by remember { mutableStateOf(false) }
@@ -416,7 +416,7 @@ private fun AddPersonSheet(store: PassStore, vault: VaultInfo, onBack: () -> Uni
     fun find() {
         working = true; error = null
         scope.launch {
-            runCatching { store.findPerson(email) }
+            runCatching { store.findPerson(email, vault) }
                 .onSuccess { if (it != null) onFound(it, role) else noAccount = true }
                 .onFailure { error = it.message }
             working = false
