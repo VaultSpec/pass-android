@@ -91,6 +91,37 @@ class ApiClient(
         return CloudTokens(str("accessToken") ?: throw badResponse(), str("refreshToken") ?: throw badResponse(), str("email"))
     }
 
+    /**
+     * A version 2 sign-in waiting for its second step ([loginId]): asks the user's phone to approve instead of a code.
+     * Null when no phone is set up for it, or this Cloud doesn't offer it. Asking again sends a new request.
+     */
+    suspend fun cloudAskPhone(loginId: String): CloudLogin.ApprovalPending? {
+        val reply = try {
+            send("POST", "/v2/login/approval", obj { put("loginId", loginId) }, null, cloud = true)
+        } catch (e: ApiException) {
+            if (e.status == 404) return null else throw e
+        }
+        val body = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull() ?: throw badResponse()
+        fun str(key: String) = body[key]?.jsonPrimitive?.contentOrNull
+        if (str("status") != "approval_pending") return null
+        // Counted from now, so a wrong clock here doesn't matter
+        val expires = str("expiresIn")?.toLongOrNull()?.let { java.time.Instant.now().plusSeconds(it).toString() } ?: str("expiresAt")
+        return CloudLogin.ApprovalPending(
+            requestId = str("requestId") ?: throw badResponse(),
+            number = str("number")?.toIntOrNull() ?: throw badResponse(),
+            pollToken = str("pollToken") ?: throw badResponse(),
+            expiresAt = expires ?: throw badResponse(),
+        )
+    }
+
+    /** Whether the phone approved [cloudAskPhone]'s request; the poll token is then the code. Throws once denied or expired. */
+    suspend fun cloudPhoneApproved(loginId: String, requestId: String, pollToken: String): Boolean {
+        val reply = send("POST", "/v2/login/approval/check",
+            obj { put("loginId", loginId); put("requestId", requestId); put("pollToken", pollToken) }, null, cloud = true)
+        val body = runCatching { Json.parseToJsonElement(reply) as? JsonObject }.getOrNull() ?: throw badResponse()
+        return body["status"]?.jsonPrimitive?.contentOrNull == "approved"
+    }
+
     private fun badResponse() = ApiException(200, "bad_response", "VaultSpec Cloud sent a response this version can't read.")
 
     suspend fun cloudVerify(email: String, password: String, code: String): CloudTokens = decode(serializer(),

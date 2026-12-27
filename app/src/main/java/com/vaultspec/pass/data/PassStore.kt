@@ -217,9 +217,9 @@ class PassStore(context: Context) {
                 is SignInResult.Success -> return finishSignInV2(r.signedIn, password)
                 is SignInResult.TwoFactorRequired -> {
                     pendingTwoFactor = r
-                    this.email = name
-                    pendingCredentials = name to password
-                    _phase.value = Phase.VerifyEmail(name, totp = true)
+                    // The phone first, when one is set up for it; a code if not, or if it can't be asked
+                    val asked = try { api.cloudAskPhone(r.loginId) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                    if (asked != null) startSignIn(asked, name, password) else startCode(name, password, totp = true)
                     return
                 }
                 is SignInResult.Failed -> if (!r.legacy) throw UserException("Wrong username or password.")
@@ -262,12 +262,17 @@ class PassStore(context: Context) {
     /** Sends a fresh request to the phone. */
     suspend fun requestApprovalAgain() {
         val (email, password) = pendingCredentials ?: return cancelSignUp()
+        pendingTwoFactor?.let { pending ->
+            val asked = api.cloudAskPhone(pending.loginId)
+            return if (asked != null) startSignIn(asked, email, password) else startCode(email, password, totp = true)
+        }
         startSignIn(api.cloudLogin(email, password, approval = true), email, password)
     }
 
     /** From the approval screen: an emailed or authenticator code instead. */
     suspend fun useCodeInstead() {
         val (email, password) = pendingCredentials ?: return cancelSignUp()
+        if (pendingTwoFactor != null) return startCode(email, password, totp = true)
         startSignIn(api.cloudLogin(email, password), email, password)
     }
 
@@ -275,6 +280,12 @@ class PassStore(context: Context) {
     suspend fun checkApproval(): Boolean {
         val approval = _phase.value as? Phase.ApproveSignIn ?: return false
         val (_, password) = pendingCredentials ?: return false
+        pendingTwoFactor?.let { pending ->
+            if (!api.cloudPhoneApproved(pending.loginId, approval.requestId, approval.pollToken)) return false
+            if ((_phase.value as? Phase.ApproveSignIn)?.requestId != approval.requestId) return false
+            verify(approval.pollToken)
+            return true
+        }
         val cloud = api.cloudApproval(approval.requestId, approval.pollToken) ?: return false
         // The screen may have moved on while the answer was on its way
         if ((_phase.value as? Phase.ApproveSignIn)?.requestId != approval.requestId) return false

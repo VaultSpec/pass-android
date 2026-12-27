@@ -33,6 +33,15 @@ class ApiClientTest {
                 }
                 "DELETE /vaults/v/items/i" -> 204 to ""
                 "POST /v1/auth/login" -> 200 to """{"status":"approval_pending","requestId":"q","number":42,"pollToken":"p","expiresAt":"2026-12-28T00:00:00Z"}"""
+                "POST /v2/login/approval" ->
+                    if (body.contains("\"no-phone\"")) 200 to """{"status":"unavailable"}"""
+                    else if (body.contains("\"old-cloud\"")) 404 to """{"error":"not_found","message":"Not here."}"""
+                    else 200 to """{"status":"approval_pending","requestId":"q","number":42,"pollToken":"p","expiresAt":"2026-12-28T00:00:00Z","expiresIn":120}"""
+                "POST /v2/login/approval/check" -> when {
+                    body.contains("\"waiting\"") -> 200 to """{"status":"pending"}"""
+                    body.contains("\"denied\"") -> 401 to """{"error":"approval_denied","message":"The sign-in was denied on your phone."}"""
+                    else -> 200 to """{"status":"approved"}"""
+                }
                 "PUT /bucket/f" -> 200 to ""
                 "GET /bucket/f" -> 200 to "sealed bytes"
                 else -> 404 to """{"error":"not_found","message":"Not here."}"""
@@ -53,6 +62,24 @@ class ApiClientTest {
         val login = client().cloudLogin("alex@vaultspec.test", "pw", approval = true) as ApiClient.CloudLogin.ApprovalPending
         assertEquals(42, login.number)
         assertTrue(seen.last().contains("\"approval\":true") && seen.last().contains(" - "))
+    }
+
+    @Test fun aVersion2SignInAsksThePhone() = runBlocking {
+        val asked = client().cloudAskPhone("l")!!
+        assertEquals(42, asked.number)
+        // From now, not the server's clock
+        assertTrue(java.time.Instant.parse(asked.expiresAt).isAfter(java.time.Instant.now().plusSeconds(100)))
+        assertEquals(null, client().cloudAskPhone("no-phone"))
+        assertEquals(null, client().cloudAskPhone("old-cloud"))
+
+        assertEquals(false, client().cloudPhoneApproved("waiting", "q", "p"))
+        assertEquals(true, client().cloudPhoneApproved("l", "q", "p"))
+        try {
+            client().cloudPhoneApproved("denied", "q", "p"); fail()
+        } catch (e: ApiException) {
+            assertEquals("approval_denied", e.code)
+            assertEquals("The sign-in was denied on your phone.", e.message)
+        }
     }
 
     @Test fun errorsKeepTheirStatusAndCode() = runBlocking {
