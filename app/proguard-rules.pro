@@ -9,8 +9,10 @@
 -keep class org.bouncycastle.crypto.** { *; }
 -dontwarn org.bouncycastle.**
 
-# VaultSpec account library: JNA and the generated bindings are reached by reflection
+# VaultSpec account library and pass-core: JNA and the generated bindings are reached by reflection
 -keep class com.sun.jna.** { *; }
 -keep class * implements com.sun.jna.** { *; }
 -keep class me.vaultspec.account.** { *; }
+# pass-core bindings, the same way
+-keep class me.vaultspec.pass.core.** { *; }
 -dontwarn java.awt.**

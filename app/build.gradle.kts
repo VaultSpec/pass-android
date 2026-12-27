@@ -9,36 +9,42 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// VaultSpec accounts (version 2): the Rust core and its Kotlin client, from github.com/VaultSpec/vaultspec-account.
-// The release is pinned by version and SHA-256 and unpacked into .deps/. A local build can stand in for it with
-// account.lib.dir in local.properties (vaultspec-account/ffi/dist/android/vaultspec-account).
-val accountLibVersion = "0.1.2"
-val accountLibSha256 = "8c3e38bf9323146ad039434091e0a006c0ae415e8c15dea54c48a4fc39556889"
-val accountLib: File = rootProject.file("local.properties").takeIf { it.exists() }
-    ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
-    ?.getProperty("account.lib.dir")?.let(::File)
-    ?: rootProject.file(".deps/vaultspec-account-$accountLibVersion/vaultspec-account").also { dir ->
-        if (dir.resolve("src/main/kotlin").isDirectory) return@also
-        val url = "https://github.com/VaultSpec/vaultspec-account/releases/download/v$accountLibVersion/vaultspec-account-android.zip"
-        val bytes = URI(url).toURL().openStream().use { it.readBytes() }
-        val sum = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        check(sum == accountLibSha256) { "vaultspec-account-android.zip $accountLibVersion: SHA-256 $sum, expected $accountLibSha256" }
-        val root = dir.parentFile.canonicalFile
-        ZipInputStream(bytes.inputStream()).use { zip ->
-            generateSequence { zip.nextEntry }.forEach { entry ->
-                val out = root.resolve(entry.name).canonicalFile
-                check(out.path.startsWith(root.path + File.separator)) { "Unexpected path in the archive: ${entry.name}" }
-                if (entry.isDirectory) out.mkdirs() else { out.parentFile.mkdirs(); out.writeBytes(zip.readBytes()) }
+val localProperties: Properties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+
+/**
+ * A native library with its Kotlin bindings, from a GitHub release pinned by version and SHA-256 and unpacked into
+ * .deps/. A local build can stand in for it with [property] in local.properties.
+ */
+fun pinnedLibrary(property: String, repo: String, name: String, version: String, sha256: String): File =
+    localProperties.getProperty(property)?.let(::File)
+        ?: rootProject.file(".deps/$name-$version/$name").also { dir ->
+            if (dir.resolve("src/main/kotlin").isDirectory) return@also
+            val url = "https://github.com/VaultSpec/$repo/releases/download/v$version/$name-android.zip"
+            val bytes = URI(url).toURL().openStream().use { it.readBytes() }
+            val sum = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            check(sum == sha256) { "$name-android.zip $version: SHA-256 $sum, expected $sha256" }
+            val root = dir.parentFile.canonicalFile
+            ZipInputStream(bytes.inputStream()).use { zip ->
+                generateSequence { zip.nextEntry }.forEach { entry ->
+                    val out = root.resolve(entry.name).canonicalFile
+                    check(out.path.startsWith(root.path + File.separator)) { "Unexpected path in the archive: ${entry.name}" }
+                    if (entry.isDirectory) out.mkdirs() else { out.parentFile.mkdirs(); out.writeBytes(zip.readBytes()) }
+                }
             }
         }
-    }
-// VaultSpec Pass core: the Rust library every native Pass app shares (protocol, crypto, sync), with its Kotlin
-// bindings. For now a local build, from pass-core's scripts/android.sh: passcore.lib.dir in local.properties
-// (pass-core/dist/android/vaultspec-pass-core).
-val passCoreLib: File = rootProject.file("local.properties").takeIf { it.exists() }
-    ?.let { file -> Properties().apply { file.inputStream().use { load(it) } } }
-    ?.getProperty("passcore.lib.dir")?.let(::File)
-    ?: error("Set passcore.lib.dir in local.properties to a build of pass-core for Android (scripts/android.sh)")
+
+// VaultSpec accounts (version 2): the Rust core and its Kotlin client, from github.com/VaultSpec/vaultspec-account.
+// Local build: account.lib.dir (vaultspec-account/ffi/dist/android/vaultspec-account).
+val accountLib = pinnedLibrary("account.lib.dir", "vaultspec-account", "vaultspec-account", "0.1.2",
+    "8c3e38bf9323146ad039434091e0a006c0ae415e8c15dea54c48a4fc39556889")
+
+// VaultSpec Pass core: the Rust library every native Pass app shares (protocol, crypto, sync), from
+// github.com/VaultSpec/pass-core. Local build: passcore.lib.dir (pass-core/dist/android/vaultspec-pass-core,
+// from its scripts/android.sh).
+val passCoreLib = pinnedLibrary("passcore.lib.dir", "pass-core", "vaultspec-pass-core", "0.1.0",
+    "fa99ab016c2dac42d1afc939fd45666431780b4bbd86ddd28d31b096b4507cba")
 
 android {
     namespace = "com.vaultspec.pass"
