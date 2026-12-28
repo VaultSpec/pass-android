@@ -81,6 +81,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import javax.crypto.Cipher
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.first
 
 /** A scrollable form with a readable maximum width, optionally with a back control above it. */
 @Composable
@@ -331,13 +334,17 @@ fun ApproveSignInScreen(store: PassStore, approval: PassStore.Phase.ApproveSignI
     var error by remember { mutableStateOf<String?>(null) }
     var secondsLeft by remember(approval.requestId) { mutableStateOf(secondsUntil(approval.expiresAt)) }
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val p = Palette
     LaunchedEffect(approval.requestId) {
         while (secondsLeft > 0) { kotlinx.coroutines.delay(1000); secondsLeft = secondsUntil(approval.expiresAt) }
     }
     LaunchedEffect(approval.requestId) {
         kotlinx.coroutines.delay(1500)
-        while (secondsUntil(approval.expiresAt) > 0) {
+        var late = 0
+        while (true) {
+            // They may be in VaultSpec Authenticator on this same phone: ask once they're back, when there's a network again
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
             try {
                 if (store.checkApproval()) return@LaunchedEffect
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -345,6 +352,11 @@ fun ApproveSignInScreen(store: PassStore, approval: PassStore.Phase.ApproveSignI
             } catch (e: Exception) {
                 // Denied, expired, or a problem after approval (e.g. unlocking): the wait is over
                 problem = e.message ?: "The sign-in wasn't approved."
+                return@LaunchedEffect
+            }
+            // It may have been approved just in time, so the server says when it's too late; a few tries if it can't be reached
+            if (secondsUntil(approval.expiresAt) == 0L && ++late > 5) {
+                problem = "The request expired before it was approved."
                 return@LaunchedEffect
             }
             kotlinx.coroutines.delay(2000)
@@ -355,11 +367,11 @@ fun ApproveSignInScreen(store: PassStore, approval: PassStore.Phase.ApproveSignI
         working = true; error = null
         scope.launch { runCatching { work() }.onFailure { error = it.message }; working = false }
     }
-    val ended = problem != null || secondsLeft <= 0
+    val ended = problem != null
     BackHandler { store.cancelSignUp() }
     FormPage {
         if (ended) {
-            Heading("Not approved", problem ?: "The request expired before it was approved.") { HeadingIcon(Icons.Outlined.Shield) }
+            Heading("Not approved", problem.orEmpty()) { HeadingIcon(Icons.Outlined.Shield) }
             PrimaryButton("Send a new request", { act { store.requestApprovalAgain() } }, working = working)
         } else {
             Heading("Approve on your phone",

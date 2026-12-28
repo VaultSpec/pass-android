@@ -54,9 +54,13 @@ android {
         applicationId = "com.vaultspec.pass"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 4
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // The processors our Rust libraries are built for. JNA also brings 32-bit x86, and with that in the bundle
+        // Play would offer the app to devices it can't start on.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
 
         // Production by default, debug builds too. Override with -PapiBaseUrl / -PcloudBaseUrl, or in debug builds
         // with api.base.url / cloud.base.url in local.properties (emulator: http://10.0.2.2:8000 and :8080).

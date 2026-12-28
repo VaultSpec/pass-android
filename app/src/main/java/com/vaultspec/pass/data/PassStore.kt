@@ -35,6 +35,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.vaultspec.account.AccountClient
 import me.vaultspec.account.AccountException
+import me.vaultspec.account.AccountOfflineException
 import me.vaultspec.account.AccountServerException
 import me.vaultspec.account.AccountSession
 import me.vaultspec.account.NameStatus
@@ -117,6 +118,8 @@ class PassStore(context: Context) {
     private val accounts = AccountClient(BuildConfig.CLOUD_BASE_URL, app = "pass", device = "android")
     private var v2Check: Deferred<Boolean>? = null
     private var pendingTwoFactor: SignInResult.TwoFactorRequired? = null
+    /** The phone approved and the account is signed in: what's left, kept so it can be tried again if the connection drops. */
+    private var finishApproved: (suspend () -> Unit)? = null
     /** What Continue on the recovery kit does when it isn't Pass's own sign-up (the account's kit, after sign-up or the upgrade). */
     private var afterKit: (suspend () -> Unit)? = null
     /** pass-core is in the middle of a sign-in (a second password, the previous one, or Pass's recovery kit). */
@@ -248,6 +251,7 @@ class PassStore(context: Context) {
     private fun startSignIn(login: ApiClient.CloudLogin, email: String, password: String) {
         when (login) {
             is ApiClient.CloudLogin.ApprovalPending -> {
+                finishApproved = null
                 this.email = email
                 pendingCredentials = email to password
                 val expires = runCatching { java.time.Instant.parse(login.expiresAt).toEpochMilli() }
@@ -276,21 +280,46 @@ class PassStore(context: Context) {
         startSignIn(api.cloudLogin(email, password), email, password)
     }
 
-    /** Asks whether the phone has answered. True once signed in; throws if it was denied or expired. */
-    suspend fun checkApproval(): Boolean {
-        val approval = _phase.value as? Phase.ApproveSignIn ?: return false
-        val (_, password) = pendingCredentials ?: return false
-        pendingTwoFactor?.let { pending ->
-            if (!api.cloudPhoneApproved(pending.loginId, approval.requestId, approval.pollToken)) return false
-            if ((_phase.value as? Phase.ApproveSignIn)?.requestId != approval.requestId) return false
-            verify(approval.pollToken)
-            return true
+    /**
+     * Asks whether the phone has answered. True once signed in; throws if it was denied or expired. False means ask
+     * again: no answer yet, or VaultSpec couldn't be reached. That happens whenever the phone that approves is this
+     * one, because Android takes the network from an app soon after another one opens.
+     */
+    suspend fun checkApproval(): Boolean = try {
+        (finishApproved ?: takeApproval())?.let { it(); true } ?: false
+    } catch (e: Exception) {
+        if (passing(e)) false else throw e
+    }
+
+    /** What finishes the sign-in once the phone approved it; null while it waits, or if the screen has moved on. */
+    private suspend fun takeApproval(): (suspend () -> Unit)? {
+        val approval = _phase.value as? Phase.ApproveSignIn ?: return null
+        val (_, password) = pendingCredentials ?: return null
+        fun movedOn() = (_phase.value as? Phase.ApproveSignIn)?.requestId != approval.requestId
+        val finish: suspend () -> Unit
+        val pending = pendingTwoFactor
+        if (pending != null) {
+            if (!api.cloudPhoneApproved(pending.loginId, approval.requestId, approval.pollToken) || movedOn()) return null
+            val signedIn = accounts.completeTwoFactor(pending, approval.pollToken)
+            finish = { finishSignInV2(signedIn, password) }
+        } else {
+            val cloud = api.cloudApproval(approval.requestId, approval.pollToken) ?: return null
+            finish = { afterOldSignIn(cloud, password) }
         }
-        val cloud = api.cloudApproval(approval.requestId, approval.pollToken) ?: return false
-        // The screen may have moved on while the answer was on its way
-        if ((_phase.value as? Phase.ApproveSignIn)?.requestId != approval.requestId) return false
-        afterOldSignIn(cloud, password)
-        return true
+        if (movedOn()) return null
+        finishApproved = finish
+        return finish
+    }
+
+    /** A dropped connection or a busy server: worth trying again, unlike a refusal. */
+    private fun passing(e: Exception): Boolean {
+        val status = when (e) {
+            is AccountOfflineException -> return true
+            is AccountServerException -> e.status
+            is ApiClient.ApiException -> if (e.code == "offline") return true else e.status
+            else -> return false
+        }
+        return status == 429 || status >= 500
     }
 
     private fun startCode(email: String, password: String, totp: Boolean = false) {
@@ -370,6 +399,7 @@ class PassStore(context: Context) {
 
     fun cancelSignUp() {
         afterKit = null
+        finishApproved = null
         pendingTwoFactor = null
         pendingRecoveryKey = null
         pendingCredentials = null
@@ -416,6 +446,7 @@ class PassStore(context: Context) {
     private suspend fun afterUnlock() {
         coreSignIn = false
         pendingCredentials = null
+        finishApproved = null
         pendingTwoFactor = null
         runCatching { core { app.accountInfo() } }.getOrNull()?.let {
             email = it.email
