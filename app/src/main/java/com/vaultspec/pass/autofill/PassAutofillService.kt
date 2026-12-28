@@ -18,6 +18,7 @@ import android.service.autofill.FillEventHistory
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.text.InputType
 import android.view.View
@@ -68,15 +69,19 @@ class PassAutofillService : AutofillService() {
 
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         reportUse()
-        val structure = request.fillContexts.lastOrNull()?.structure ?: return callback.onSuccess(null)
+        val structure = request.fillContexts.lastOrNull()?.structure ?: return callback.onSuccess(quiet())
         val form = Form.parse(structure)
-        if (form.packageName == packageName || form.isEmpty) return callback.onSuccess(null)
-        // A lone email or phone box (newsletter, chat) isn't worth a suggestion
-        if (!form.isLogin && form.slots.keys.none { it.group != Role.Group.PERSON } && !FormFields.personForm(form)) return callback.onSuccess(null)
-        // The first step of a sign-in: offered when the box says it's a user name, or a saved login is for this site or app
-        if (form.usernameOnly && !form.usernameExplicit &&
+        if (form.packageName == packageName) return callback.onSuccess(null)
+        if (form.isEmpty) return callback.onSuccess(quiet())
+        // Asked for from the text menu ("Autofill"): always answered
+        val asked = request.flags and FillRequest.FLAG_MANUAL_REQUEST != 0
+        // A name or address box on its own isn't worth a suggestion
+        if (!asked && !form.isLogin && form.slots.keys.none { it.group != Role.Group.PERSON } && !FormFields.personForm(form)) return callback.onSuccess(quiet())
+        // An email or phone box alone is the first step of most sign-ins, so it's offered. With a name next to it, it's
+        // more likely a newsletter or contact form: offered only when a saved login is for this site or app.
+        if (!asked && form.usernameOnly && !form.usernameExplicit && form.slots.isNotEmpty() &&
             (store.phase.value != PassStore.Phase.Unlocked || itemsFor(store, form).none { it.payload.type == ItemType.LOGIN })) {
-            return callback.onSuccess(null)
+            return callback.onSuccess(quiet())
         }
         val ui = Suggestions(this, if (Build.VERSION.SDK_INT >= 30) request.inlineSuggestionsRequest else null)
         when (store.phase.value) {
@@ -95,6 +100,16 @@ class PassAutofillService : AutofillService() {
 
     companion object {
         private const val RESPONSE = "response"
+
+        /**
+         * Nothing to show for this field. Unlike a null answer, which makes Android stop asking about the whole screen
+         * until it's opened again, the next field (the password step of a sign-in, say) is still asked about.
+         */
+        private fun quiet(): FillResponse? {
+            if (Build.VERSION.SDK_INT < 29) return null
+            // Android takes an answer with nothing in it for null. "Save later", with nothing named to save, isn't, and never asks to save.
+            return FillResponse.Builder().setSaveInfo(SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_GENERIC).setFlags(SaveInfo.FLAG_DELAY_SAVE).build()).build()
+        }
 
         /** The logins and codes saved for the website (in a browser) or the app. */
         fun itemsFor(store: PassStore, form: Form): List<Item> =
